@@ -1,0 +1,13 @@
+build/
+.gradle/
+.idea/
+.cxx/
+local.properties
+*.apk
+*.aab
+.DS_Store
+# Chiave di firma: mai su GitHub (sta nei secret del repository)
+*.jks
+*.keystore
+chiave-firma/
+apk/

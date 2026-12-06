@@ -1,0 +1,43 @@
+package it.zimu96.recordingtranscription
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        /** Tasto "Ferma e salva" della notifica: apre l'app e ferma la registrazione */
+        const val AZIONE_FERMA = "it.zimu96.recordingtranscription.FERMA_DALLA_NOTIFICA"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        Libreria.carica(this)
+        gestisci(intent)
+        setContent { Tema { App() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        gestisci(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Registratore.controllaRecupero(this)
+        val app = applicationContext
+        Thread { Libreria.verifica(app) }.start()
+    }
+
+    private fun gestisci(i: Intent?) {
+        if (i?.action == AZIONE_FERMA) {
+            RecorderService.comando(this, RecorderService.FERMA)
+            // Così ruotando lo schermo non viene rimandato
+            setIntent(Intent(this, MainActivity::class.java))
+        }
+    }
+}

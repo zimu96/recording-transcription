@@ -1,0 +1,730 @@
+package it.zimu96.recordingtranscription
+
+import android.Manifest
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.text.format.Formatter
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.sqrt
+
+private val Rosso = Color(0xFFD32F2F)
+
+/** Colori: rosso per il registratore, grigi neutri (niente sfumature lilla di Material) */
+@Composable
+fun Tema(content: @Composable () -> Unit) {
+    val schema = if (isSystemInDarkTheme()) {
+        darkColorScheme(
+            primary = Color(0xFFEF5350), onPrimary = Color.White,
+            primaryContainer = Color(0xFF5C1B1B), onPrimaryContainer = Color(0xFFFFDAD6),
+            secondary = Color(0xFFBDBDBD), onSecondary = Color.Black,
+            secondaryContainer = Color(0xFF3A3A3A), onSecondaryContainer = Color.White,
+            background = Color(0xFF121212), onBackground = Color(0xFFEEEEEE),
+            surface = Color(0xFF121212), onSurface = Color(0xFFEEEEEE),
+            surfaceVariant = Color(0xFF2A2A2A), onSurfaceVariant = Color(0xFFBDBDBD),
+            surfaceTint = Color(0xFF9E9E9E),
+            surfaceContainerLowest = Color(0xFF0D0D0D), surfaceContainerLow = Color(0xFF1A1A1A),
+            surfaceContainer = Color(0xFF1F1F1F), surfaceContainerHigh = Color(0xFF292929),
+            surfaceContainerHighest = Color(0xFF333333),
+            outline = Color(0xFF6E6E6E), outlineVariant = Color(0xFF3A3A3A),
+            error = Color(0xFFFF8A80),
+        )
+    } else {
+        lightColorScheme(
+            primary = Rosso, onPrimary = Color.White,
+            primaryContainer = Color(0xFFFFDAD6), onPrimaryContainer = Color(0xFF410002),
+            secondary = Color(0xFF616161), onSecondary = Color.White,
+            secondaryContainer = Color(0xFFE0E0E0), onSecondaryContainer = Color.Black,
+            background = Color(0xFFFAFAFA), onBackground = Color(0xFF1C1C1C),
+            surface = Color(0xFFFAFAFA), onSurface = Color(0xFF1C1C1C),
+            surfaceVariant = Color(0xFFEEEEEE), onSurfaceVariant = Color(0xFF5F5F5F),
+            surfaceTint = Color(0xFF9E9E9E),
+            surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF5F5F5),
+            surfaceContainer = Color(0xFFEEEEEE), surfaceContainerHigh = Color(0xFFE8E8E8),
+            surfaceContainerHighest = Color(0xFFE0E0E0),
+            outline = Color(0xFF9E9E9E), outlineVariant = Color(0xFFDDDDDD),
+        )
+    }
+    MaterialTheme(colorScheme = schema, content = content)
+}
+
+@Composable
+fun App() {
+    val c = LocalContext.current
+    var impostazioni by rememberSaveable { mutableStateOf(false) }
+    if (impostazioni) {
+        BackHandler { impostazioni = false }
+        Impostazioni(indietro = { impostazioni = false })
+    } else {
+        Home(apriImpostazioni = { impostazioni = true })
+    }
+
+    val daSalvare by Registratore.daSalvare.collectAsStateWithLifecycle()
+    // Con "Chiedi alla fine" spento salva subito con i valori predefiniti
+    LaunchedEffect(daSalvare) {
+        val wav = daSalvare ?: return@LaunchedEffect
+        if (!Registratore.recuperata.value && !Prefs.chiediAllaFine(c)) {
+            Salvataggio.salva(c, wav, nomePredefinito(InCorso.inizio(c)), preset(Prefs.presetId(c)), Prefs.cartella(c))
+        }
+    }
+    daSalvare?.let { DialogoSalva(it) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Home(apriImpostazioni: () -> Unit) {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val elenco by Libreria.elenco.collectAsStateWithLifecycle()
+    val info by Registratore.info.collectAsStateWithLifecycle()
+    val av by Salvataggio.avanzamento.collectAsStateWithLifecycle()
+    val errore by Registratore.messaggio.collectAsStateWithLifecycle()
+    var aperta by rememberSaveable { mutableStateOf<String?>(null) }
+    var batteriaOk by remember { mutableStateOf(batteriaLibera(c)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { batteriaOk = batteriaLibera(c) }
+    val snack = remember { SnackbarHostState() }
+
+    LaunchedEffect(av.messaggio) {
+        av.messaggio?.let {
+            snack.showSnackbar(it)
+            Salvataggio.messaggioLetto()
+        }
+    }
+    LaunchedEffect(errore) {
+        errore?.let {
+            snack.showSnackbar(it)
+            Registratore.messaggio.value = null
+        }
+    }
+
+    val permessi = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (haPermesso(c, Manifest.permission.RECORD_AUDIO)) RecorderService.avvia(c)
+        else scope.launch { snack.showSnackbar("Senza il permesso del microfono non posso registrare") }
+    }
+    val registra: () -> Unit = {
+        val servono = buildList {
+            if (!haPermesso(c, Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33 && !haPermesso(c, Manifest.permission.POST_NOTIFICATIONS)) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (servono.isEmpty()) RecorderService.avvia(c) else permessi.launch(servono.toTypedArray())
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Recording Transcription") },
+                actions = {
+                    IconButton(onClick = apriImpostazioni) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Impostazioni")
+                    }
+                }
+            )
+        },
+        bottomBar = { BarraRegistrazione(info, registra) },
+        snackbarHost = { SnackbarHost(snack) },
+    ) { pad ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(pad),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!batteriaOk) item { AvvisoBatteria(c) }
+            if (elenco.isEmpty()) {
+                item {
+                    Text(
+                        "Nessuna registrazione.\nPremi il pulsante rosso qui sotto per iniziare.",
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(elenco, key = { it.id }) { r ->
+                Voce(r, aperta == r.id) { aperta = if (aperta == r.id) null else r.id }
+            }
+        }
+    }
+}
+
+@Composable
+fun AvvisoBatteria(c: Context) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp)) {
+            Text("Registrare a schermo spento", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Android può chiudere l'app per risparmiare batteria e fermare la registrazione. " +
+                    "Togli il limite: l'app consuma solo mentre registra o salva.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = { chiediBatteriaLibera(c) }) { Text("Togli il limite") }
+        }
+    }
+}
+
+@Composable
+fun BarraRegistrazione(info: Registratore.Info, registra: () -> Unit) {
+    val c = LocalContext.current
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 14.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (info.stato == Registratore.Stato.FERMO) {
+                Surface(onClick = registra, shape = CircleShape, color = Rosso, modifier = Modifier.size(72.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painterResource(R.drawable.ic_mic), contentDescription = "Registra",
+                            tint = Color.White, modifier = Modifier.size(34.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Registra", style = MaterialTheme.typography.labelLarge)
+            } else {
+                val pausa = info.stato == Registratore.Stato.PAUSA
+                Text(tempo(info.ms), style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
+                Spacer(Modifier.height(6.dp))
+                if (pausa) {
+                    Text("In pausa", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LinearProgressIndicator(
+                        progress = { sqrt(info.livello).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(0.6f).height(6.dp),
+                        color = Rosso,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = {
+                        RecorderService.comando(c, if (pausa) RecorderService.RIPRENDI else RecorderService.PAUSA)
+                    }) {
+                        Icon(
+                            painterResource(if (pausa) R.drawable.ic_mic else R.drawable.ic_pause),
+                            contentDescription = null, modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (pausa) "Riprendi" else "Pausa")
+                    }
+                    Button(
+                        onClick = { RecorderService.comando(c, RecorderService.FERMA) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Rosso, contentColor = Color.White),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_stop), contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ferma e salva")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Voce(r: Registrazione, aperta: Boolean, tocca: () -> Unit) {
+    val c = LocalContext.current
+    var rinomina by remember { mutableStateOf(false) }
+    var elimina by remember { mutableStateOf(false) }
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().clickable(onClick = tocca).padding(14.dp)) {
+            Text(r.nome, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "${dataBreve(r.data)} · ${tempo(r.durataMs)} · ${Formatter.formatShortFileSize(c, r.byte)} · ${r.formato.uppercase()}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (aperta) {
+            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+                Lettore(r)
+                Text(r.cartella, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { Archivio.condividi(c, r) }) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Condividi")
+                    }
+                    TextButton(onClick = { rinomina = true }) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Rinomina")
+                    }
+                    TextButton(
+                        onClick = { elimina = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Elimina")
+                    }
+                }
+            }
+        }
+    }
+
+    if (rinomina) {
+        var nuovo by remember { mutableStateOf(r.nome) }
+        AlertDialog(
+            onDismissRequest = { rinomina = false },
+            title = { Text("Rinomina") },
+            text = {
+                OutlinedTextField(
+                    value = nuovo, onValueChange = { nuovo = it },
+                    label = { Text("Nome") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    rinomina = false
+                    if (!Libreria.rinomina(c, r, nuovo)) {
+                        Toast.makeText(c, "Non riesco a rinominare il file", Toast.LENGTH_LONG).show()
+                    }
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { rinomina = false }) { Text("Annulla") } },
+        )
+    }
+    if (elimina) {
+        AlertDialog(
+            onDismissRequest = { elimina = false },
+            title = { Text("Eliminare la registrazione?") },
+            text = { Text("«${r.nome}» verrà cancellata dal telefono.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    elimina = false
+                    if (!Libreria.elimina(c, r)) {
+                        Toast.makeText(c, "Non riesco a eliminare il file", Toast.LENGTH_LONG).show()
+                    }
+                }) { Text("Elimina", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { elimina = false }) { Text("Annulla") } },
+        )
+    }
+}
+
+@Composable
+fun Lettore(r: Registrazione) {
+    val c = LocalContext.current
+    var lettore by remember { mutableStateOf<MediaPlayer?>(null) }
+    var suona by remember { mutableStateOf(false) }
+    var pos by remember { mutableIntStateOf(0) }
+    var durata by remember { mutableIntStateOf(r.durataMs.toInt().coerceAtLeast(1)) }
+    var trascina by remember { mutableStateOf<Float?>(null) }
+    var errore by remember { mutableStateOf(false) }
+
+    DisposableEffect(r.uri) {
+        val mp = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(c, Uri.parse(r.uri))
+                prepare()
+            }
+        }.getOrNull()
+        if (mp == null) {
+            errore = true
+        } else {
+            durata = mp.duration.coerceAtLeast(1)
+            mp.setOnCompletionListener {
+                suona = false
+                pos = 0
+                it.seekTo(0)
+            }
+        }
+        lettore = mp
+        onDispose {
+            mp?.release()
+            lettore = null
+        }
+    }
+    LaunchedEffect(suona) {
+        while (suona) {
+            lettore?.let { pos = it.currentPosition }
+            delay(200)
+        }
+    }
+
+    if (errore) {
+        Text("Non riesco ad aprire il file", color = MaterialTheme.colorScheme.error)
+        return
+    }
+    Slider(
+        value = (trascina ?: pos.toFloat()).coerceIn(0f, durata.toFloat()),
+        onValueChange = { trascina = it },
+        onValueChangeFinished = {
+            trascina?.let { v ->
+                lettore?.seekTo(v.toInt())
+                pos = v.toInt()
+            }
+            trascina = null
+        },
+        valueRange = 0f..durata.toFloat(),
+    )
+    Row(Modifier.fillMaxWidth()) {
+        Text(tempo(trascina?.toLong() ?: pos.toLong()), style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.weight(1f))
+        Text(tempo(durata.toLong()), style = MaterialTheme.typography.labelSmall)
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = {
+            lettore?.let {
+                val p = (it.currentPosition - 10_000).coerceAtLeast(0)
+                it.seekTo(p)
+                pos = p
+            }
+        }) { Text("−10 s") }
+        Spacer(Modifier.width(12.dp))
+        FilledIconButton(
+            onClick = {
+                lettore?.let {
+                    if (it.isPlaying) {
+                        it.pause()
+                        suona = false
+                    } else {
+                        it.start()
+                        suona = true
+                    }
+                }
+            },
+            modifier = Modifier.size(52.dp),
+        ) {
+            Icon(
+                painterResource(if (suona) R.drawable.ic_pause else R.drawable.ic_play),
+                contentDescription = if (suona) "Pausa" else "Ascolta",
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        TextButton(onClick = {
+            lettore?.let {
+                val p = (it.currentPosition + 10_000).coerceAtMost(durata)
+                it.seekTo(p)
+                pos = p
+            }
+        }) { Text("+10 s") }
+    }
+}
+
+@Composable
+fun RigaPreset(p: Preset, scelto: Boolean, peso: String?, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = scelto, onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = scelto, onClick = null)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(p.nome, style = MaterialTheme.typography.bodyLarge)
+            Text(p.descrizione, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (peso != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(peso, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Alla fine della registrazione: nome (data e ora), formato, cartella. Non si chiude toccando fuori. */
+@Composable
+fun DialogoSalva(wav: File) {
+    val c = LocalContext.current
+    val av by Salvataggio.avanzamento.collectAsStateWithLifecycle()
+    val recuperata by Registratore.recuperata.collectAsStateWithLifecycle()
+    val durata = remember(wav) { Wav.durataMs(wav) }
+    var nome by rememberSaveable { mutableStateOf(nomePredefinito(InCorso.inizio(c))) }
+    var presetId by rememberSaveable { mutableStateOf(Prefs.presetId(c)) }
+    var cartella by rememberSaveable { mutableStateOf(Prefs.cartella(c)) }
+    var conferma by remember { mutableStateOf(false) }
+    val scegli = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
+        if (u != null) {
+            tieniPermesso(c, u)
+            cartella = u.toString()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        title = { Text(if (recuperata) "Registrazione recuperata" else "Salva la registrazione") },
+        text = {
+            if (av.inCorso) {
+                Column {
+                    Text("Sto salvando… ${(av.progresso * 100).toInt()}%")
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(progress = { av.progresso }, modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (recuperata) {
+                        Text(
+                            "L'app era stata chiusa mentre registrava: ecco quello che era già stato registrato.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Text("Durata: ${tempo(durata)}", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = nome, onValueChange = { nome = it },
+                        label = { Text("Nome") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("Formato", style = MaterialTheme.typography.titleSmall)
+                    PRESET.forEach { p ->
+                        RigaPreset(p, p.id == presetId, "≈ " + Formatter.formatShortFileSize(c, p.pesoStimato(durata))) {
+                            presetId = p.id
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Cartella", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(Archivio.nomeCartella(c, cartella), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { scegli.launch(null) }) { Text("Cambia") }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!av.inCorso) {
+                TextButton(onClick = { Salvataggio.salva(c, wav, nome, preset(presetId), cartella) }) { Text("Salva") }
+            }
+        },
+        dismissButton = {
+            if (!av.inCorso) {
+                TextButton(onClick = { conferma = true }) {
+                    Text("Elimina", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+    )
+    if (conferma) {
+        AlertDialog(
+            onDismissRequest = { conferma = false },
+            title = { Text("Eliminare la registrazione?") },
+            text = { Text("Non verrà salvata e non si potrà recuperare.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    conferma = false
+                    Salvataggio.scarta(c)
+                }) { Text("Elimina", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { conferma = false }) { Text("Annulla") } },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Impostazioni(indietro: () -> Unit) {
+    val c = LocalContext.current
+    var cartella by remember { mutableStateOf(Prefs.cartella(c)) }
+    var presetId by remember { mutableStateOf(Prefs.presetId(c)) }
+    var chiedi by remember { mutableStateOf(Prefs.chiediAllaFine(c)) }
+    var batteriaOk by remember { mutableStateOf(batteriaLibera(c)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { batteriaOk = batteriaLibera(c) }
+    val scegli = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
+        if (u != null) {
+            tieniPermesso(c, u)
+            Prefs.setCartella(c, u.toString())
+            cartella = u.toString()
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Impostazioni") },
+                navigationIcon = {
+                    IconButton(onClick = indietro) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+                    }
+                },
+            )
+        },
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Titolo("Dove salvare")
+            Text(Archivio.nomeCartella(c, cartella), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { scegli.launch(null) }) { Text("Scegli cartella") }
+                if (cartella != null) {
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = {
+                        Prefs.setCartella(c, null)
+                        cartella = null
+                    }) { Text("Usa quella del telefono") }
+                }
+            }
+
+            Titolo("Formato predefinito")
+            PRESET.forEach { p ->
+                RigaPreset(p, p.id == presetId, null) {
+                    presetId = p.id
+                    Prefs.setPresetId(c, p.id)
+                }
+            }
+
+            Titolo("Alla fine della registrazione")
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    chiedi = !chiedi
+                    Prefs.setChiediAllaFine(c, chiedi)
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Chiedi nome, formato e cartella", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Se è spento salva subito con data e ora, nel formato e nella cartella scelti qui sopra.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(checked = chiedi, onCheckedChange = {
+                    chiedi = it
+                    Prefs.setChiediAllaFine(c, it)
+                })
+            }
+
+            Titolo("Batteria e schermo spento")
+            if (batteriaOk) {
+                Text(
+                    "✓ Android non chiude l'app per risparmiare batteria: la registrazione continua a schermo spento e anche chiudendo l'app dalle recenti.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            } else {
+                Text(
+                    "Android può chiudere l'app per risparmiare batteria e fermare la registrazione a schermo spento.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = { chiediBatteriaLibera(c) }) { Text("Togli il limite di batteria") }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "L'app consuma batteria solo mentre registra o salva; il resto del tempo è ferma.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Su Realme controlla anche: Impostazioni dell'app › Utilizzo batteria › «Consenti attività in background».",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = { apriImpostazioniApp(c) }) { Text("Apri le impostazioni dell'app") }
+
+            Titolo("Informazioni")
+            Text("Recording Transcription ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Tutto resta sul telefono: niente internet, niente account. MP3 creato con LAME (licenza LGPL).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun Titolo(t: String) {
+    Spacer(Modifier.height(20.dp))
+    Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Spacer(Modifier.height(6.dp))
+}

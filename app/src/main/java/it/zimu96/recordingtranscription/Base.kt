@@ -1,0 +1,208 @@
+package it.zimu96.recordingtranscription
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Codificatore MP3 (LAME, libreria nativa rtlame). */
+object Lame {
+    init {
+        System.loadLibrary("rtlame")
+    }
+
+    /** Restituisce 0 se LAME non accetta i parametri */
+    @JvmStatic external fun apri(sampleRate: Int, channels: Int, kbps: Int, quality: Int): Long
+    @JvmStatic external fun codifica(h: Long, pcm: ShortArray, samples: Int, out: ByteArray): Int
+    @JvmStatic external fun svuota(h: Long, out: ByteArray): Int
+    @JvmStatic external fun chiudi(h: Long)
+}
+
+enum class Formato(val ext: String, val mime: String) {
+    MP3("mp3", "audio/mpeg"),
+    M4A("m4a", "audio/mp4"),
+    OGG("ogg", "audio/ogg"),
+    WAV("wav", "audio/wav");
+
+    companion object {
+        fun daExt(ext: String) = entries.firstOrNull { it.ext.equals(ext, ignoreCase = true) }
+    }
+}
+
+/** Formato + compressione pronti all'uso (anche per i limiti di peso di WhatsApp, email…) */
+data class Preset(
+    val id: String,
+    val nome: String,
+    val descrizione: String,
+    val formato: Formato,
+    val kbps: Int,
+) {
+    /** Peso stimato in byte per una registrazione lunga [ms] millisecondi */
+    fun pesoStimato(ms: Long): Long =
+        if (formato == Formato.WAV) Wav.HEADER + ms * Wav.SAMPLE_RATE * 2 / 1000
+        else ms * kbps / 8
+}
+
+val PRESET = listOf(
+    Preset("mp3", "MP3 normale", "Si apre ovunque · 96 kbps", Formato.MP3, 96),
+    Preset("whatsapp", "WhatsApp e Telegram", "Leggero, voce chiara · OGG Opus 32 kbps", Formato.OGG, 32),
+    Preset("email", "Email", "MP3 leggero: un'ora sta sotto i 25 MB · 48 kbps", Formato.MP3, 48),
+    Preset("m4a", "Buona qualità", "M4A (AAC) · 96 kbps", Formato.M4A, 96),
+    Preset("mini", "Piccolissimo", "Tante ore in pochi MB · OGG Opus 16 kbps", Formato.OGG, 16),
+    Preset("wav", "WAV originale", "Nessuna compressione, file grande", Formato.WAV, 768),
+)
+
+fun preset(id: String?): Preset = PRESET.firstOrNull { it.id == id } ?: PRESET[0]
+
+/** File WAV (PCM 16 bit mono 48 kHz): è il formato in cui l'app registra, poi converte al salvataggio. */
+object Wav {
+    const val SAMPLE_RATE = 48000
+    const val HEADER = 44
+
+    fun intestazione(dataBytes: Long): ByteArray {
+        val d = dataBytes.coerceIn(0L, 0xFFFFFFFFL - 36)
+        val b = ByteBuffer.allocate(HEADER).order(ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray(Charsets.US_ASCII))
+        b.putInt((36 + d).toInt())
+        b.put("WAVE".toByteArray(Charsets.US_ASCII))
+        b.put("fmt ".toByteArray(Charsets.US_ASCII))
+        b.putInt(16)
+        b.putShort(1) // PCM
+        b.putShort(1) // mono
+        b.putInt(SAMPLE_RATE)
+        b.putInt(SAMPLE_RATE * 2)
+        b.putShort(2)
+        b.putShort(16)
+        b.put("data".toByteArray(Charsets.US_ASCII))
+        b.putInt(d.toInt())
+        return b.array()
+    }
+
+    /** Riscrive le dimensioni nell'intestazione in base alla lunghezza vera del file (serve dopo un'interruzione). */
+    fun sistema(f: File) {
+        val len = f.length()
+        if (len < HEADER) return
+        var data = len - HEADER
+        if (data % 2 == 1L) data -= 1
+        runCatching { RandomAccessFile(f, "rw").use { it.seek(0); it.write(intestazione(data)) } }
+    }
+
+    fun durataMs(f: File): Long = ((f.length() - HEADER).coerceAtLeast(0) * 1000) / (SAMPLE_RATE * 2)
+}
+
+/** La registrazione in corso (o finita e non ancora salvata) sta qui, nella memoria privata dell'app. */
+object InCorso {
+    fun wav(c: Context) = File(c.filesDir, "in-corso.wav")
+    private fun inizioFile(c: Context) = File(c.filesDir, "in-corso.inizio")
+
+    fun segnaInizio(c: Context) = inizioFile(c).writeText(System.currentTimeMillis().toString())
+
+    fun inizio(c: Context): Long =
+        runCatching { inizioFile(c).readText().trim().toLong() }.getOrElse { wav(c).lastModified() }
+
+    fun pulisci(c: Context) {
+        wav(c).delete()
+        inizioFile(c).delete()
+    }
+}
+
+/** Stato condiviso tra il servizio che registra e lo schermo. */
+object Registratore {
+    enum class Stato { FERMO, REGISTRA, PAUSA }
+
+    data class Info(val stato: Stato = Stato.FERMO, val ms: Long = 0L, val livello: Float = 0f)
+
+    val info = MutableStateFlow(Info())
+
+    /** Registrazione finita (o recuperata) che aspetta di essere salvata */
+    val daSalvare = MutableStateFlow<File?>(null)
+
+    /** true se l'app era stata chiusa durante la registrazione */
+    val recuperata = MutableStateFlow(false)
+
+    /** Errori del servizio da mostrare a schermo */
+    val messaggio = MutableStateFlow<String?>(null)
+
+    /** Se c'è una registrazione rimasta a metà (app chiusa da Android), la propone per il salvataggio. */
+    fun controllaRecupero(c: Context) {
+        if (RecorderService.attivo || daSalvare.value != null || Salvataggio.avanzamento.value.inCorso) return
+        val wav = InCorso.wav(c)
+        if (!wav.exists()) return
+        Wav.sistema(wav)
+        if (Wav.durataMs(wav) < 300) {
+            InCorso.pulisci(c)
+            return
+        }
+        recuperata.value = true
+        daSalvare.value = wav
+    }
+}
+
+object Prefs {
+    private fun sp(c: Context) = c.getSharedPreferences("impostazioni", Context.MODE_PRIVATE)
+
+    /** null = cartella del telefono (Recordings/Recording Transcription) */
+    fun cartella(c: Context): String? = sp(c).getString("cartella", null)
+    fun setCartella(c: Context, v: String?) = sp(c).edit().putString("cartella", v).apply()
+
+    fun presetId(c: Context): String = sp(c).getString("preset", null) ?: PRESET[0].id
+    fun setPresetId(c: Context, v: String) = sp(c).edit().putString("preset", v).apply()
+
+    fun chiediAllaFine(c: Context): Boolean = sp(c).getBoolean("chiedi", true)
+    fun setChiediAllaFine(c: Context, v: Boolean) = sp(c).edit().putBoolean("chiedi", v).apply()
+}
+
+fun tempo(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val ss = s % 60
+    return if (h > 0) String.format(Locale.ITALY, "%d:%02d:%02d", h, m, ss)
+    else String.format(Locale.ITALY, "%02d:%02d", m, ss)
+}
+
+/** Nome proposto: data e ora di inizio (senza ":" che alcune cartelle non accettano) */
+fun nomePredefinito(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.ITALY).format(Date(ms))
+
+fun dataBreve(ms: Long): String = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.ITALY).format(Date(ms))
+
+fun haPermesso(c: Context, p: String) =
+    ContextCompat.checkSelfPermission(c, p) == PackageManager.PERMISSION_GRANTED
+
+fun batteriaLibera(c: Context): Boolean =
+    c.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(c.packageName) == true
+
+@SuppressLint("BatteryLife")
+fun chiediBatteriaLibera(c: Context) {
+    val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${c.packageName}"))
+    runCatching { c.startActivity(i) }.onFailure {
+        runCatching { c.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+    }
+}
+
+fun apriImpostazioniApp(c: Context) {
+    runCatching {
+        c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${c.packageName}")))
+    }
+}
+
+/** Tiene il permesso sulla cartella scelta anche dopo il riavvio del telefono */
+fun tieniPermesso(c: Context, u: Uri) {
+    runCatching {
+        c.contentResolver.takePersistableUriPermission(
+            u, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        )
+    }
+}
