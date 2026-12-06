@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Libreria.carica(this)
         Trascrizioni.carica(this)
+        Unioni.carica(this)
         gestisci(intent)
         setContent { Tema { App() } }
     }
@@ -33,6 +34,7 @@ class MainActivity : ComponentActivity() {
         Modello.aggiorna(this)
         // Trascrizioni rimaste in coda (app chiusa, o Android non aveva permesso di partire)
         Lavoratore.avvia(this)
+        Unioni.aggiorna(this)
         val app = applicationContext
         Thread { Libreria.verifica(app) }.start()
     }

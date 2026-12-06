@@ -34,7 +34,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Tenendo premuta l'icona: «Registra» -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Scorciatoia «Registra»: trasparente, avvia la registrazione e si chiude subito -->
+        <activity
+            android:name=".AvviaActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- stopWithTask=false: chiudendo l'app dalle recenti la registrazione continua -->
         <service

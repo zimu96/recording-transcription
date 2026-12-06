@@ -25,8 +25,19 @@ niente account. Internet serve solo una volta, per scaricare il modello di trasc
 - Testo diviso in paragrafi quando c'è una pausa di almeno 1,5 s (o il paragrafo è lungo e la frase è finita).
 - Schermata del testo: Copia, Condividi, Salva .txt (con il nome della registrazione), Trascrivi di nuovo.
 
+## Testi, ora vera e testi uniti
+- Due schede in alto: **Registrazioni** (audio) e **Testi** (testi delle registrazioni e testi uniti).
+- Ogni paragrafo ha l'ora vera in cui è stato detto (ora di inizio + punti di ripresa dopo le pause,
+  campo `ancore` "audioMs:oraMs;…"), anche nel .txt.
+- Il testo porta con sé nome, data e durata (dentro `trascrizioni/<id>.json`): resta anche se si elimina solo l'audio.
+  Eliminando si sceglie: solo l'audio, solo il testo, o tutti e due.
+- Testi uniti: tieni premuta una registrazione, scegli le altre, «Unisci testi». Nome suo; le parti non ancora
+  trascritte vengono trascritte prima e il testo si completa da solo (copia in `uniti/<id>.json`).
+  Rinominando un audio che ne fa parte, l'app chiede se rinominare anche il testo unito.
+- Scorciatoia: tenendo premuta l'icona, «Registra» parte subito senza aprire l'app (`AvviaActivity`).
+
 ## Prossime fasi
-- Traduzione; tasto «Cerca aggiornamenti».
+- Traduzione; tasto «Cerca aggiornamenti» (repository privato: niente repo pubblico).
 
 ## Come si compila
 Su GitHub Actions a ogni push (`.github/workflows/build.yml`): APK firmato con chiave fissa

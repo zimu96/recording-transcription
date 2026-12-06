@@ -80,9 +80,11 @@ object Lavoratore {
                     trascrivi(c, motore, r)
                     Trascrizioni.togliDallaCoda(c, id)
                     Trascrizioni.audio(c, id).delete()
+                    Unioni.aggiorna(c)
                 } catch (e: Throwable) {
                     Trascrizioni.segnaErrore(c, id, "${e.javaClass.simpleName}: ${e.message ?: ""}")
                     Registratore.messaggio.value = "Trascrizione di «${r.nome}» non riuscita"
+                    Unioni.aggiorna(c)
                     // Se non si è caricato nemmeno il modello, inutile provare le altre
                     if (t == null) {
                         Trascrizioni.coda.value.forEach { Trascrizioni.segnaErrore(c, it, "modello non caricato") }
@@ -94,6 +96,7 @@ object Lavoratore {
             Diario.scrivi(c, "errore nel ciclo: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             runCatching { t?.close() }
+            runCatching { Unioni.aggiorna(c) }
             wl?.let { if (it.isHeld) it.release() }
             Trascrizioni.lavoro.value = null
             principale.post {
@@ -145,7 +148,7 @@ object Lavoratore {
         )
         // Se nel frattempo la registrazione è stata eliminata, il testo non serve più
         if (Libreria.elenco.value.none { it.id == r.id }) return
-        Trascrizioni.salva(c, r.id, segmenti, ms)
+        Trascrizioni.salva(c, r, segmenti, ms)
     }
 
     /** Il WAV della registrazione (48 kHz mono 16 bit) */

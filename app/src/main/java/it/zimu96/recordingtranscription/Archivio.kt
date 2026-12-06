@@ -31,6 +31,8 @@ data class Registrazione(
     val byte: Long,
     val data: Long,
     val cartella: String,
+    /** "audioMs:oraMs;..." per l'ora vera di ogni punto (vedi oraVera) */
+    val ancore: String = "",
 )
 
 /** Operazioni sui file salvati: cartella del telefono (MediaStore) o cartella scelta dall'utente. */
@@ -157,6 +159,7 @@ object Libreria {
                     byte = o.optLong("byte"),
                     data = o.optLong("data"),
                     cartella = o.optString("cartella"),
+                    ancore = o.optString("ancore"),
                 )
             }
         }.getOrDefault(emptyList())
@@ -171,7 +174,7 @@ object Libreria {
                 JSONObject()
                     .put("id", r.id).put("nome", r.nome).put("uri", r.uri).put("formato", r.formato)
                     .put("durataMs", r.durataMs).put("byte", r.byte).put("data", r.data)
-                    .put("cartella", r.cartella)
+                    .put("cartella", r.cartella).put("ancore", r.ancore)
             )
         }
         val f = file(c)
@@ -183,18 +186,23 @@ object Libreria {
     @Synchronized
     fun aggiungi(c: Context, r: Registrazione) = imposta(c, listOf(r) + elenco.value)
 
-    fun rinomina(c: Context, r: Registrazione, nuovo: String): Boolean = runCatching {
+    /** Rinomina il file audio; il suo testo prende lo stesso nome. Restituisce il nome nuovo, o null. */
+    fun rinomina(c: Context, r: Registrazione, nuovo: String): String? = runCatching {
         val n = Archivio.rinomina(c, r, nuovo)
         synchronized(this) { imposta(c, elenco.value.map { if (it.id == r.id) n else it }) }
-    }.isSuccess
+        Trascrizioni.rinomina(c, r.id, n.nome)
+        Unioni.rinominaParte(c, r.id, n.nome)
+        n.nome
+    }.getOrNull()
 
-    fun elimina(c: Context, r: Registrazione): Boolean {
+    /** Elimina il file audio; il testo trascritto resta, a meno di [ancheTesto] */
+    fun elimina(c: Context, r: Registrazione, ancheTesto: Boolean): Boolean {
         val u = Uri.parse(r.uri)
         val ok = runCatching { Archivio.eliminaUri(c, u) }.getOrDefault(false)
         val sparito = ok || runCatching { Archivio.nomeVero(c, u) == null }.getOrDefault(false)
         if (sparito) {
             synchronized(this) { imposta(c, elenco.value.filterNot { it.id == r.id }) }
-            Trascrizioni.elimina(c, r.id)
+            if (ancheTesto) Trascrizioni.elimina(c, r.id) else Trascrizioni.audioEliminato(c, r.id)
         }
         return sparito
     }
@@ -218,7 +226,14 @@ object Libreria {
         synchronized(this) {
             imposta(c, elenco.value.mapNotNull { if (it.id in aggiornati) aggiornati[it.id] else it })
         }
-        aggiornati.filterValues { it == null }.keys.forEach { Trascrizioni.elimina(c, it) }
+        // Audio cancellato fuori dall'app: il testo resta (come «elimina solo l'audio»)
+        aggiornati.filterValues { it == null }.keys.forEach { Trascrizioni.audioEliminato(c, it) }
+        aggiornati.forEach { (id, n) ->
+            if (n != null) {
+                Trascrizioni.rinomina(c, id, n.nome)
+                Unioni.rinominaParte(c, id, n.nome)
+            }
+        }
     }
 }
 
@@ -270,11 +285,12 @@ object Salvataggio {
                     byte = Archivio.peso(app, u),
                     data = inizio,
                     cartella = Archivio.nomeCartella(app, cartella),
+                    ancore = InCorso.ancore(app),
                 )
                 Libreria.aggiungi(app, nuova)
                 // Trascrizione: quella fatta dal vivo se c'è, altrimenti in coda (dal WAV, qualità piena)
                 DalVivo.attendi()
-                if (!Trascrizioni.adotta(app, InCorso.trascrizione(app), nuova.id) &&
+                if (!Trascrizioni.adotta(app, InCorso.trascrizione(app), nuova) &&
                     trascrivi && Modello.pronto(app) &&
                     wav.renameTo(Trascrizioni.audio(app, nuova.id))
                 ) {

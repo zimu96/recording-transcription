@@ -171,6 +171,7 @@ class RecorderService : Service() {
                         erroreDalThread("Il microfono non è disponibile (forse lo sta usando un'altra app)")
                         break
                     }
+                    InCorso.segnaAncora(this, scritti * 1000 / (sr * 2))
                 }
                 val n = rec.read(pcm, 0, pcm.size)
                 if (n < 0) {

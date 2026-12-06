@@ -2,6 +2,7 @@ package it.zimu96.recordingtranscription
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.text.format.Formatter
@@ -10,7 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,15 +23,21 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,6 +45,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -57,6 +67,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,36 +75,81 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** Il testo di una registrazione, diviso in paragrafi, con Copia / Condividi / Salva .txt */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Paragrafi con l'ora vera in cui sono stati detti (selezionabili) */
 @Composable
-fun SchermataTesto(id: String, indietro: () -> Unit) {
-    val c = LocalContext.current
-    val elenco by Libreria.elenco.collectAsStateWithLifecycle()
-    val modello by Modello.stato.collectAsStateWithLifecycle()
-    val r = elenco.firstOrNull { it.id == id }
-    LaunchedEffect(r == null) { if (r == null) indietro() }
-    if (r == null) return
-
-    val seg by produceState<List<Segmento>?>(null, id) {
-        value = withContext(Dispatchers.IO) { Trascrizioni.leggi(c, id) }
+private fun Paragrafi(data: Long, ancore: String, seg: List<Segmento>) {
+    val par = remember(seg) { paragrafi(seg) }
+    SelectionContainer {
+        Column {
+            par.forEach { p ->
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    orario(oraVera(data, ancore, p.inizioMs)),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(p.testo, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
     }
-    val par = remember(seg) { paragrafi(seg ?: emptyList()) }
-    var rifai by remember { mutableStateOf(false) }
+}
 
+/** In basso: Copia / Condividi / Salva .txt */
+@Composable
+private fun BarraTesto(nome: String, abilitato: Boolean, testo: () -> String) {
+    val c = LocalContext.current
     val esporta = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { u ->
         if (u != null) {
             val ok = runCatching {
-                c.contentResolver.openOutputStream(u)!!.use { it.write(testoSemplice(r, seg ?: emptyList()).toByteArray()) }
+                c.contentResolver.openOutputStream(u)!!.use { it.write(testo().toByteArray()) }
             }.isSuccess
             Toast.makeText(c, if (ok) "Testo salvato" else "Non riesco a salvare il file", Toast.LENGTH_SHORT).show()
         }
     }
+    Surface(tonalElevation = 3.dp) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
+            TastoAzione(painterResource(R.drawable.ic_copia), "Copia", Modifier.weight(1f), abilitato = abilitato) {
+                c.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(nome, testo()))
+                // Da Android 13 il sistema mostra già il suo avviso
+                if (Build.VERSION.SDK_INT < 33) Toast.makeText(c, "Testo copiato", Toast.LENGTH_SHORT).show()
+            }
+            TastoAzione(rememberVectorPainter(Icons.Filled.Share), "Condividi", Modifier.weight(1f), abilitato = abilitato) {
+                val i = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, nome)
+                    .putExtra(Intent.EXTRA_TEXT, testo())
+                c.startActivity(Intent.createChooser(i, "Condividi il testo"))
+            }
+            TastoAzione(painterResource(R.drawable.ic_scarica), "Salva .txt", Modifier.weight(1f), abilitato = abilitato) {
+                esporta.launch("$nome.txt")
+            }
+        }
+    }
+}
+
+/** Il testo di una registrazione (anche se l'audio è stato eliminato) */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SchermataTesto(id: String, indietro: () -> Unit) {
+    val c = LocalContext.current
+    val testi by Trascrizioni.testi.collectAsStateWithLifecycle()
+    val elenco by Libreria.elenco.collectAsStateWithLifecycle()
+    val modello by Modello.stato.collectAsStateWithLifecycle()
+    val info = testi[id]
+    LaunchedEffect(info == null) { if (info == null) indietro() }
+    if (info == null) return
+    val r = elenco.firstOrNull { it.id == id }
+
+    val seg by produceState<List<Segmento>?>(null, id) {
+        value = withContext(Dispatchers.IO) { Trascrizioni.leggi(c, id) }
+    }
+    val vuoto = seg.isNullOrEmpty()
+    var rifai by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(r.nome, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(info.nome, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = indietro) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
@@ -101,68 +157,35 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
                 },
             )
         },
-        bottomBar = {
-            Surface(tonalElevation = 3.dp) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
-                    val testo = { testoSemplice(r, seg ?: emptyList()) }
-                    val ok = par.isNotEmpty()
-                    TastoAzione(painterResource(R.drawable.ic_copia), "Copia", Modifier.weight(1f), abilitato = ok) {
-                        c.getSystemService(ClipboardManager::class.java)
-                            ?.setPrimaryClip(ClipData.newPlainText(r.nome, testo()))
-                        // Da Android 13 il sistema mostra già il suo avviso
-                        if (Build.VERSION.SDK_INT < 33) Toast.makeText(c, "Testo copiato", Toast.LENGTH_SHORT).show()
-                    }
-                    TastoAzione(rememberVectorPainter(Icons.Filled.Share), "Condividi", Modifier.weight(1f), abilitato = ok) {
-                        val i = Intent(Intent.ACTION_SEND)
-                            .setType("text/plain")
-                            .putExtra(Intent.EXTRA_SUBJECT, r.nome)
-                            .putExtra(Intent.EXTRA_TEXT, testo())
-                        c.startActivity(Intent.createChooser(i, "Condividi il testo"))
-                    }
-                    TastoAzione(painterResource(R.drawable.ic_scarica), "Salva .txt", Modifier.weight(1f), abilitato = ok) {
-                        esporta.launch("${r.nome}.txt")
-                    }
-                }
-            }
-        },
+        bottomBar = { BarraTesto(info.nome, !vuoto) { testoSemplice(info, seg ?: emptyList()) } },
     ) { pad ->
         Column(
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(
-                "${dataBreve(r.data)} · durata ${tempo(r.durataMs)}",
+                "${dataBreve(info.data)} · durata ${tempo(info.durataMs)}" + if (r == null) " · audio eliminato" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(8.dp))
+            val s = seg
             when {
-                seg == null -> {}
-                par.isEmpty() -> Text(
+                s == null -> {}
+                s.isEmpty() -> Text(
                     "Nessun parlato riconosciuto in questa registrazione.",
+                    modifier = Modifier.padding(top = 10.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                else -> SelectionContainer {
-                    Column {
-                        par.forEach { p ->
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                tempo(p.inizioMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(p.testo, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
+                else -> Paragrafi(info.data, info.ancore, s)
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "Trascritto sul telefono con ${Modello.NOME}. Puoi tenere premuto sul testo per selezionarne una parte.",
+                "Trascritto sul telefono con ${Modello.NOME}. Accanto a ogni paragrafo l'ora in cui è stato detto. " +
+                    "Tieni premuto sul testo per selezionarne una parte.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (modello is Modello.Stato.Pronto) {
+            if (r != null && modello is Modello.Stato.Pronto) {
                 TextButton(onClick = { rifai = true }) { Text("Trascrivi di nuovo") }
             }
             Spacer(Modifier.height(16.dp))
@@ -183,6 +206,337 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
                 }) { Text("Trascrivi") }
             },
             dismissButton = { TextButton(onClick = { rifai = false }) { Text("Annulla") } },
+        )
+    }
+}
+
+/** Testo unito: le registrazioni una dopo l'altra, ognuna col suo titolo e i paragrafi con l'ora */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SchermataUnito(id: String, indietro: () -> Unit) {
+    val c = LocalContext.current
+    val unioni by Unioni.elenco.collectAsStateWithLifecycle()
+    val testi by Trascrizioni.testi.collectAsStateWithLifecycle()
+    val coda by Trascrizioni.coda.collectAsStateWithLifecycle()
+    val lavoro by Trascrizioni.lavoro.collectAsStateWithLifecycle()
+    val u = unioni.firstOrNull { it.id == id }
+    LaunchedEffect(u == null) { if (u == null) indietro() }
+    if (u == null) return
+
+    // Si ricarica quando arriva una trascrizione che aspettava
+    val parti by produceState<List<Parte>?>(null, u, testi) {
+        value = withContext(Dispatchers.IO) { Unioni.leggi(c, id) }
+    }
+    val attesa = remember(u, coda, lavoro, testi) { if (u.pronto) 0 else u.parti.count { Unioni.inAttesa(it) } }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(u.nome, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = indietro) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            BarraTesto(u.nome, parti?.any { !it.segmenti.isNullOrEmpty() } == true) {
+                testoUnito(u, parti ?: emptyList())
+            }
+        },
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text(
+                "Testo unito di ${u.parti.size} registrazioni · durata ${tempo(u.durataMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (attesa > 0) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "In attesa di $attesa trascrizion${if (attesa == 1) "e" else "i"}: si completa da solo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            parti?.forEach { p ->
+                Spacer(Modifier.height(20.dp))
+                Text(p.nome, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    "${dataBreve(p.data)} · durata ${tempo(p.durataMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val seg = p.segmenti
+                when {
+                    seg == null -> Text(
+                        if (Unioni.inAttesa(p.id)) "(in attesa della trascrizione)" else "(non trascritta)",
+                        modifier = Modifier.padding(top = 8.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    seg.isEmpty() -> Text(
+                        "(nessun parlato riconosciuto)",
+                        modifier = Modifier.padding(top = 8.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    else -> Paragrafi(p.data, p.ancore, seg)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Scheda «Testi»: prima i testi uniti, poi i testi delle singole registrazioni (anche senza audio) */
+@Composable
+fun ListaTesti(pad: PaddingValues, apriTesto: (String) -> Unit, apriUnito: (String) -> Unit) {
+    val testi by Trascrizioni.testi.collectAsStateWithLifecycle()
+    val unioni by Unioni.elenco.collectAsStateWithLifecycle()
+    val elenco by Libreria.elenco.collectAsStateWithLifecycle()
+    // Letti solo per aggiornare «in attesa» mentre le trascrizioni vanno avanti
+    val coda by Trascrizioni.coda.collectAsStateWithLifecycle()
+    val lavoro by Trascrizioni.lavoro.collectAsStateWithLifecycle()
+    val singoli = remember(testi) { testi.values.sortedByDescending { it.data } }
+    val attese = remember(unioni, coda, lavoro, testi) {
+        unioni.associate { u -> u.id to if (u.pronto) 0 else u.parti.count { Unioni.inAttesa(it) } }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(pad),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (singoli.isEmpty() && unioni.isEmpty()) {
+            item {
+                Text(
+                    "Nessun testo.\nQui compaiono le registrazioni trascritte e i testi uniti.",
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (unioni.isNotEmpty()) {
+            item { Sezione("Testi uniti") }
+            items(unioni, key = { "u-" + it.id }) { u ->
+                CardUnito(u, attese[u.id] ?: 0) { apriUnito(u.id) }
+            }
+        }
+        if (singoli.isNotEmpty()) {
+            item { Sezione("Testi delle registrazioni") }
+            items(singoli, key = { "t-" + it.id }) { i ->
+                CardTesto(i, elenco.firstOrNull { it.id == i.id }) { apriTesto(i.id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Sezione(t: String) {
+    Text(
+        t,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+    )
+}
+
+/** Card con titolo, righe sotto e il menu ⋮ (Rinomina / Elimina) */
+@Composable
+private fun CardConMenu(
+    titolo: String,
+    righe: @Composable () -> Unit,
+    apri: () -> Unit,
+    rinomina: () -> Unit,
+    elimina: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = apri).padding(start = 14.dp, top = 10.dp, bottom = 12.dp)) {
+            Column(Modifier.weight(1f).padding(top = 4.dp)) {
+                Text(titolo, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                righe()
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Altro") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Rinomina") }, onClick = {
+                        menu = false
+                        rinomina()
+                    })
+                    DropdownMenuItem(
+                        text = { Text("Elimina", color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menu = false
+                            elimina()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Riga(t: String, colore: Color = MaterialTheme.colorScheme.onSurfaceVariant, righe: Int = 1) {
+    Text(t, style = MaterialTheme.typography.bodySmall, color = colore, maxLines = righe, overflow = TextOverflow.Ellipsis)
+}
+
+/** Testo di una registrazione: se l'audio c'è ancora, nome e cancellazione vanno insieme a lui (si sceglie) */
+@Composable
+private fun CardTesto(i: InfoTesto, r: Registrazione?, apri: () -> Unit) {
+    val c = LocalContext.current
+    var rinomina by remember { mutableStateOf(false) }
+    var elimina by remember { mutableStateOf(false) }
+    var uniti by remember { mutableStateOf<List<Unito>>(emptyList()) }
+    CardConMenu(
+        titolo = i.nome,
+        righe = {
+            Riga("${dataBreve(i.data)} · ${tempo(i.durataMs)}" + if (r == null) " · audio eliminato" else "")
+            if (i.anteprima.isNotBlank()) Riga(i.anteprima, MaterialTheme.colorScheme.onSurface, 2)
+        },
+        apri = apri,
+        rinomina = { rinomina = true },
+        elimina = { elimina = true },
+    )
+
+    if (rinomina) {
+        var nuovo by remember { mutableStateOf(i.nome) }
+        AlertDialog(
+            onDismissRequest = { rinomina = false },
+            title = { Text("Rinomina") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = nuovo, onValueChange = { nuovo = it },
+                        label = { Text("Nome") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (r != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Riga("Il testo ha lo stesso nome del suo audio: si rinominano tutti e due.", righe = 3)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    rinomina = false
+                    val n = nuovo.trim().ifBlank { i.nome }
+                    if (r == null) {
+                        Trascrizioni.rinomina(c, i.id, n)
+                    } else if (Libreria.rinomina(c, r, n) == null) {
+                        Toast.makeText(c, "Non riesco a rinominare il file", Toast.LENGTH_LONG).show()
+                    } else {
+                        uniti = Unioni.conParte(i.id)
+                    }
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { rinomina = false }) { Text("Annulla") } },
+        )
+    }
+    ChiediRinominaUniti(uniti) { uniti = it }
+
+    if (elimina) {
+        if (r != null) {
+            // Tre scelte: così non si elimina per sbaglio l'audio insieme al testo
+            AlertDialog(
+                onDismissRequest = { elimina = false },
+                title = { Text("Eliminare il testo?") },
+                text = {
+                    Column {
+                        Text("«${i.nome}» ha anche il suo audio. Cosa vuoi eliminare?")
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = {
+                            elimina = false
+                            Trascrizioni.elimina(c, i.id)
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Solo il testo (tieni l'audio)", textAlign = TextAlign.Center)
+                        }
+                        OutlinedButton(onClick = {
+                            elimina = false
+                            if (!Libreria.elimina(c, r, ancheTesto = true)) {
+                                Toast.makeText(c, "Non riesco a eliminare l'audio", Toast.LENGTH_LONG).show()
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Testo e audio", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { elimina = false }) { Text("Annulla") } },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { elimina = false },
+                title = { Text("Eliminare il testo?") },
+                text = { Text("«${i.nome}» verrà cancellato. L'audio era già stato eliminato.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        elimina = false
+                        Trascrizioni.elimina(c, i.id)
+                    }) { Text("Elimina", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { elimina = false }) { Text("Annulla") } },
+            )
+        }
+    }
+}
+
+/** Testo unito: nome suo; eliminarlo non tocca gli audio né i testi singoli */
+@Composable
+private fun CardUnito(u: Unito, attesa: Int, apri: () -> Unit) {
+    val c = LocalContext.current
+    var rinomina by remember { mutableStateOf(false) }
+    var elimina by remember { mutableStateOf(false) }
+    CardConMenu(
+        titolo = u.nome,
+        righe = {
+            Riga("Testo unito · ${u.parti.size} registrazioni · ${dataBreve(u.data)}")
+            when {
+                attesa > 0 -> Riga("In attesa di $attesa trascrizion${if (attesa == 1) "e" else "i"}", MaterialTheme.colorScheme.primary)
+                u.mancanti > 0 -> Riga("${u.mancanti} non trascritt${if (u.mancanti == 1) "a" else "e"}", MaterialTheme.colorScheme.error)
+            }
+            if (u.anteprima.isNotBlank()) Riga(u.anteprima, MaterialTheme.colorScheme.onSurface, 2)
+        },
+        apri = apri,
+        rinomina = { rinomina = true },
+        elimina = { elimina = true },
+    )
+    if (rinomina) {
+        var nuovo by remember { mutableStateOf(u.nome) }
+        AlertDialog(
+            onDismissRequest = { rinomina = false },
+            title = { Text("Rinomina il testo unito") },
+            text = {
+                OutlinedTextField(
+                    value = nuovo, onValueChange = { nuovo = it },
+                    label = { Text("Nome") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    rinomina = false
+                    Unioni.rinomina(c, u.id, nuovo.trim().ifBlank { u.nome })
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { rinomina = false }) { Text("Annulla") } },
+        )
+    }
+    if (elimina) {
+        AlertDialog(
+            onDismissRequest = { elimina = false },
+            title = { Text("Eliminare il testo unito?") },
+            text = { Text("«${u.nome}» verrà cancellato. Gli audio e i testi delle singole registrazioni restano.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    elimina = false
+                    Unioni.elimina(c, u.id)
+                }) { Text("Elimina", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { elimina = false }) { Text("Annulla") } },
         )
     }
 }

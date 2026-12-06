@@ -110,7 +110,20 @@ object InCorso {
     /** Testo trascritto dal vivo durante questa registrazione */
     fun trascrizione(c: Context) = File(c.filesDir, "in-corso.trascrizione.json")
 
-    fun segnaInizio(c: Context) = inizioFile(c).writeText(System.currentTimeMillis().toString())
+    private fun ancoreFile(c: Context) = File(c.filesDir, "in-corso.ancore")
+
+    fun segnaInizio(c: Context) {
+        ancoreFile(c).delete()
+        inizioFile(c).writeText(System.currentTimeMillis().toString())
+    }
+
+    /** Ogni volta che il microfono (ri)parte: punto dell'audio -> ora vera. Così l'ora resta giusta dopo le pause. */
+    fun segnaAncora(c: Context, audioMs: Long) {
+        runCatching { ancoreFile(c).appendText("$audioMs:${System.currentTimeMillis()}\n") }
+    }
+
+    fun ancore(c: Context): String =
+        runCatching { ancoreFile(c).readLines().filter { it.isNotBlank() }.joinToString(";") }.getOrDefault("")
 
     fun inizio(c: Context): Long =
         runCatching { inizioFile(c).readText().trim().toLong() }.getOrElse { wav(c).lastModified() }
@@ -118,6 +131,7 @@ object InCorso {
     fun pulisci(c: Context) {
         wav(c).delete()
         inizioFile(c).delete()
+        ancoreFile(c).delete()
         trascrizione(c).delete()
     }
 }
@@ -189,6 +203,25 @@ fun tempo(ms: Long): String {
 fun nomePredefinito(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.ITALY).format(Date(ms))
 
 fun dataBreve(ms: Long): String = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.ITALY).format(Date(ms))
+
+fun orario(ms: Long): String = SimpleDateFormat("HH:mm:ss", Locale.ITALY).format(Date(ms))
+
+/**
+ * Ora vera in cui è stato detto il punto [audioMs] di una registrazione iniziata a [data].
+ * [ancore] = "audioMs:oraMs;..." segnate a ogni ripresa dopo una pausa (vuoto per le registrazioni vecchie).
+ */
+fun oraVera(data: Long, ancore: String, audioMs: Long): Long {
+    var a = 0L
+    var o = data
+    for (p in ancore.split(';')) {
+        val am = p.substringBefore(':').toLongOrNull() ?: continue
+        val om = p.substringAfter(':').toLongOrNull() ?: continue
+        if (am > audioMs) break
+        a = am
+        o = om
+    }
+    return o + (audioMs - a)
+}
 
 fun haPermesso(c: Context, p: String) =
     ContextCompat.checkSelfPermission(c, p) == PackageManager.PERMISSION_GRANTED

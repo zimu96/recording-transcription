@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tenendo premuta l'icona: «Registra» parte subito, senza aprire l'app -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="registra"
+        android:enabled="true"
+        android:icon="@drawable/ic_scorciatoia_registra"
+        android:shortcutShortLabel="@string/scorciatoia_registra"
+        android:shortcutLongLabel="@string/scorciatoia_registra_lunga">
+        <intent
+            android:action="it.zimu96.recordingtranscription.REGISTRA"
+            android:targetPackage="it.zimu96.recordingtranscription"
+            android:targetClass="it.zimu96.recordingtranscription.AvviaActivity" />
+    </shortcut>
+</shortcuts>

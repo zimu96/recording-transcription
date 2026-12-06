@@ -517,11 +517,22 @@ object Decodifica {
     }
 }
 
-/** Trascrizioni salvate (filesDir/trascrizioni/<id>.json) e coda di quelle da fare. */
+/** Nome, data e ora di un testo: stanno dentro il suo file, così il testo resta leggibile anche senza l'audio */
+data class InfoTesto(
+    val id: String,
+    val nome: String,
+    val data: Long,
+    val durataMs: Long,
+    val ancore: String,
+    val anteprima: String,
+)
+
+/** Trascrizioni salvate (filesDir/trascrizioni/<id>.json, id = quello della registrazione) e coda di quelle da fare. */
 object Trascrizioni {
     data class Lavoro(val id: String, val nome: String, val progresso: Float)
 
-    val pronte = MutableStateFlow<Set<String>>(emptySet())
+    /** Tutti i testi, anche quelli il cui audio è stato eliminato */
+    val testi = MutableStateFlow<Map<String, InfoTesto>>(emptyMap())
     val coda = MutableStateFlow<List<String>>(emptyList())
     val lavoro = MutableStateFlow<Lavoro?>(null)
 
@@ -539,10 +550,34 @@ object Trascrizioni {
 
     private fun sp(c: Context) = c.getSharedPreferences("trascrizioni", Context.MODE_PRIVATE)
 
+    fun info(id: String): InfoTesto? = testi.value[id]
+
     @Synchronized
     fun carica(c: Context) {
-        pronte.value = dir(c).list()?.filter { it.endsWith(".json") }?.map { it.removeSuffix(".json") }?.toSet()
-            ?: emptySet()
+        val m = HashMap<String, InfoTesto>()
+        dir(c).listFiles { f -> f.name.endsWith(".json") }?.forEach { f ->
+            val id = f.name.removeSuffix(".json")
+            runCatching {
+                val o = JSONObject(f.readText())
+                val r = Libreria.elenco.value.firstOrNull { it.id == id }
+                if (!o.has("nome") && r != null) {
+                    // File delle versioni vecchie: ci scrivo nome e data, così restano anche senza l'audio
+                    val seg = segmentiDa(o)
+                    scriviFile(f, infoDa(r, seg), seg, o.optLong("msLavoro"))
+                    m[id] = infoDa(r, seg)
+                } else {
+                    m[id] = InfoTesto(
+                        id = id,
+                        nome = o.optString("nome", "Testo"),
+                        data = o.optLong("data", f.lastModified()),
+                        durataMs = o.optLong("durataMs"),
+                        ancore = o.optString("ancore"),
+                        anteprima = o.optString("anteprima"),
+                    )
+                }
+            }
+        }
+        testi.value = m
         coda.value = sp(c).getString("coda", "")!!.split(',').filter { it.isNotBlank() }
     }
 
@@ -570,43 +605,92 @@ object Trascrizioni {
 
     fun togliDallaCoda(c: Context, id: String) = synchronized(this) { impostaCoda(c, coda.value - id) }
 
-    fun scriviFile(f: File, segmenti: List<Segmento>, msLavoro: Long) {
+    private fun anteprimaDi(seg: List<Segmento>): String {
+        val t = seg.joinToString(" ") { it.testo }
+        return if (t.length <= 160) t else t.take(160).substringBeforeLast(' ') + "…"
+    }
+
+    private fun infoDa(r: Registrazione, seg: List<Segmento>) =
+        InfoTesto(r.id, r.nome, r.data, r.durataMs, r.ancore, anteprimaDi(seg))
+
+    private fun segmentiDa(o: JSONObject): List<Segmento> {
+        val a = o.optJSONArray("segmenti") ?: return emptyList()
+        return (0 until a.length()).map { i ->
+            val s = a.getJSONArray(i)
+            Segmento(s.getLong(0), s.getLong(1), s.getString(2))
+        }
+    }
+
+    fun segmentiJson(segmenti: List<Segmento>): JSONArray {
         val a = JSONArray()
         segmenti.forEach { s -> a.put(JSONArray().put(s.inizioMs).put(s.fineMs).put(s.testo)) }
-        val o = JSONObject().put("modello", Modello.NOME).put("msLavoro", msLavoro).put("segmenti", a)
+        return a
+    }
+
+    fun segmentiDaJson(a: JSONArray?): List<Segmento> =
+        if (a == null) emptyList() else (0 until a.length()).map { i ->
+            val s = a.getJSONArray(i)
+            Segmento(s.getLong(0), s.getLong(1), s.getString(2))
+        }
+
+    /** [info] null = testo dal vivo ancora senza registrazione */
+    fun scriviFile(f: File, info: InfoTesto?, segmenti: List<Segmento>, msLavoro: Long) {
+        val o = JSONObject().put("modello", Modello.NOME).put("msLavoro", msLavoro)
+        if (info != null) {
+            o.put("nome", info.nome).put("data", info.data).put("durataMs", info.durataMs)
+                .put("ancore", info.ancore).put("anteprima", info.anteprima)
+        }
+        o.put("segmenti", segmentiJson(segmenti))
         val tmp = File(f.path + ".tmp")
         tmp.writeText(o.toString())
         tmp.renameTo(f)
     }
 
-    fun salva(c: Context, id: String, segmenti: List<Segmento>, msLavoro: Long) {
-        scriviFile(file(c, id), segmenti, msLavoro)
-        synchronized(this) { pronte.value = pronte.value + id }
+    fun salva(c: Context, r: Registrazione, segmenti: List<Segmento>, msLavoro: Long) {
+        val i = infoDa(r, segmenti)
+        scriviFile(file(c, r.id), i, segmenti, msLavoro)
+        synchronized(this) { testi.value = testi.value + (r.id to i) }
     }
 
     /** La trascrizione fatta dal vivo diventa quella della registrazione appena salvata */
-    fun adotta(c: Context, f: File, id: String): Boolean {
-        if (!f.exists() || !f.renameTo(file(c, id))) return false
-        synchronized(this) { pronte.value = pronte.value + id }
-        return true
+    fun adotta(c: Context, f: File, r: Registrazione): Boolean {
+        if (!f.exists()) return false
+        return runCatching {
+            val o = JSONObject(f.readText())
+            salva(c, r, segmentiDa(o), o.optLong("msLavoro"))
+            f.delete()
+        }.isSuccess
     }
 
-    fun leggi(c: Context, id: String): List<Segmento> = runCatching {
-        val a = JSONObject(file(c, id).readText()).getJSONArray("segmenti")
-        (0 until a.length()).map { i ->
-            val s = a.getJSONArray(i)
-            Segmento(s.getLong(0), s.getLong(1), s.getString(2))
+    fun leggi(c: Context, id: String): List<Segmento> =
+        runCatching { segmentiDa(JSONObject(file(c, id).readText())) }.getOrDefault(emptyList())
+
+    /** Il testo prende il nome nuovo (stesso nome dell'audio, o nome suo se l'audio non c'è più) */
+    fun rinomina(c: Context, id: String, nome: String) {
+        val i = info(id) ?: return
+        if (i.nome == nome) return
+        runCatching {
+            val f = file(c, id)
+            val o = JSONObject(f.readText())
+            o.put("nome", nome)
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(o.toString())
+            tmp.renameTo(f)
+            synchronized(this) { testi.value = testi.value + (id to i.copy(nome = nome)) }
         }
-    }.getOrDefault(emptyList())
+    }
+
+    /** Eliminato solo l'audio: il testo resta, ma non c'è più niente da trascrivere */
+    fun audioEliminato(c: Context, id: String) {
+        audio(c, id).delete()
+        togliDallaCoda(c, id)
+        synchronized(this) { errori.value = errori.value - id }
+    }
 
     fun elimina(c: Context, id: String) {
         file(c, id).delete()
-        audio(c, id).delete()
-        togliDallaCoda(c, id)
-        synchronized(this) {
-            pronte.value = pronte.value - id
-            errori.value = errori.value - id
-        }
+        audioEliminato(c, id)
+        synchronized(this) { testi.value = testi.value - id }
     }
 }
 
@@ -650,12 +734,17 @@ fun paragrafi(seg: List<Segmento>): List<Paragrafo> {
     return out
 }
 
-fun testoSemplice(r: Registrazione, seg: List<Segmento>): String = buildString {
-    appendLine(r.nome)
-    appendLine("${dataBreve(r.data)} · durata ${tempo(r.durataMs)}")
+/** Testo per Copia / Condividi / .txt: ogni paragrafo con l'ora vera in cui è stato detto */
+fun testoSemplice(i: InfoTesto, seg: List<Segmento>): String = buildString {
+    appendLine(i.nome)
+    appendLine("${dataBreve(i.data)} · durata ${tempo(i.durataMs)}")
+    aggiungiParagrafi(this, i.data, i.ancore, seg)
+}
+
+fun aggiungiParagrafi(sb: StringBuilder, data: Long, ancore: String, seg: List<Segmento>) {
     for (p in paragrafi(seg)) {
-        appendLine()
-        appendLine(p.testo)
+        sb.appendLine()
+        sb.appendLine("[${orario(oraVera(data, ancore, p.inizioMs))}] ${p.testo}")
     }
 }
 
@@ -722,7 +811,7 @@ object DalVivo {
             }
             if (!annullato) {
                 t.fine(emetti)
-                Trascrizioni.scriviFile(InCorso.trascrizione(c), segmenti, SystemClock.elapsedRealtime() - t0)
+                Trascrizioni.scriviFile(InCorso.trascrizione(c), null, segmenti, SystemClock.elapsedRealtime() - t0)
             }
         } catch (e: Throwable) {
             Log.e(TAG, "dal vivo", e)
