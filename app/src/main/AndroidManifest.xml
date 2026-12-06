@@ -14,6 +14,8 @@
     <!-- Trascrizione in sottofondo (anche a schermo spento) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <!-- Ripiego se il telefono rifiuta gli altri due tipi -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
         android:label="@string/app_name"
@@ -44,7 +46,11 @@
         <service
             android:name=".TrascrizioneService"
             android:exported="false"
-            android:foregroundServiceType="dataSync|mediaProcessing"
-            android:stopWithTask="false" />
+            android:foregroundServiceType="dataSync|mediaProcessing|specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Trascrizione vocale fatta sul telefono, senza internet" />
+        </service>
     </application>
 </manifest>

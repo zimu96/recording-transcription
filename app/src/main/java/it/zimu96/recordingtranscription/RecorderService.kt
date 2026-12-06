@@ -116,7 +116,7 @@ class RecorderService : Service() {
         InCorso.trascrizione(this).delete()
         Trascrizioni.dalVivo.value = emptyList()
         // Dal vivo solo se acceso nelle Impostazioni e se il modello non sta già lavorando (troppa RAM)
-        if (Prefs.dalVivo(this) && Modello.pronto(this) && !TrascrizioneService.attivo && !DalVivo.inUso) {
+        if (Prefs.dalVivo(this) && Modello.pronto(this) && !Lavoratore.attivo && !DalVivo.inUso) {
             DalVivo.avvia(this)
         }
         Registratore.info.value = Registratore.Info(Registratore.Stato.REGISTRA)

@@ -77,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -155,7 +156,10 @@ fun App() {
     LaunchedEffect(daSalvare) {
         val wav = daSalvare ?: return@LaunchedEffect
         if (!Registratore.recuperata.value && !Prefs.chiediAllaFine(c)) {
-            Salvataggio.salva(c, wav, nomePredefinito(InCorso.inizio(c)), preset(Prefs.presetId(c)), Prefs.cartella(c))
+            Salvataggio.salva(
+                c, wav, nomePredefinito(InCorso.inizio(c)), preset(Prefs.presetId(c)), Prefs.cartella(c),
+                Prefs.trascriviDopo(c),
+            )
         }
     }
     daSalvare?.let { DialogoSalva(it) }
@@ -175,6 +179,7 @@ fun Home(apriImpostazioni: () -> Unit, apriTesto: (String) -> Unit) {
     val lavoro by Trascrizioni.lavoro.collectAsStateWithLifecycle()
     val modello by Modello.stato.collectAsStateWithLifecycle()
     val vivo by Trascrizioni.dalVivo.collectAsStateWithLifecycle()
+    val errori by Trascrizioni.errori.collectAsStateWithLifecycle()
     var aperta by rememberSaveable { mutableStateOf<String?>(null) }
     var batteriaOk by remember { mutableStateOf(batteriaLibera(c)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { batteriaOk = batteriaLibera(c) }
@@ -253,6 +258,7 @@ fun Home(apriImpostazioni: () -> Unit, apriTesto: (String) -> Unit) {
                     aperta = aperta == r.id,
                     haTesto = r.id in pronte,
                     statoTesto = statoTesto,
+                    errore = errori[r.id],
                     modelloPronto = modello is Modello.Stato.Pronto,
                     tocca = { aperta = if (aperta == r.id) null else r.id },
                     apriTesto = { apriTesto(r.id) },
@@ -345,6 +351,7 @@ fun Voce(
     aperta: Boolean,
     haTesto: Boolean,
     statoTesto: String?,
+    errore: String?,
     modelloPronto: Boolean,
     tocca: () -> Unit,
     apriTesto: () -> Unit,
@@ -363,45 +370,57 @@ fun Voce(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val riga = statoTesto ?: if (haTesto) "Trascrizione pronta" else null
+            val riga = statoTesto ?: when {
+                haTesto -> "Trascrizione pronta"
+                errore != null -> "Trascrizione non riuscita"
+                else -> null
+            }
             if (riga != null) {
                 Spacer(Modifier.height(2.dp))
-                Text(riga, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    riga,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (errore != null && statoTesto == null && !haTesto) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary,
+                )
             }
         }
         if (aperta) {
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     when {
                         haTesto -> FilledTonalButton(onClick = apriTesto) { Text("Leggi il testo") }
                         statoTesto != null -> {}
-                        modelloPronto -> OutlinedButton(onClick = trascrivi) { Text("Trascrivi") }
+                        modelloPronto && errore != null -> {
+                            Text(
+                                errore,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                            )
+                            OutlinedButton(onClick = trascrivi) { Text("Riprova a trascrivere") }
+                        }
+                        modelloPronto -> OutlinedButton(onClick = trascrivi) { Text("Trascrivi in testo") }
                         else -> TextButton(onClick = apriImpostazioni) {
-                            Text("Per trascrivere scarica il modello (Impostazioni)")
+                            Text("Per trascrivere scarica il modello (Impostazioni)", textAlign = TextAlign.Center)
                         }
                     }
                 }
                 Lettore(r)
                 Text(r.cartella, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { Archivio.condividi(c, r) }) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Condividi")
+                Spacer(Modifier.height(4.dp))
+                // Icona sopra e scritta sotto: tre tasti larghi uguali, la scritta non va mai a capo
+                Row(Modifier.fillMaxWidth()) {
+                    TastoAzione(rememberVectorPainter(Icons.Filled.Share), "Condividi", Modifier.weight(1f)) {
+                        Archivio.condividi(c, r)
                     }
-                    TextButton(onClick = { rinomina = true }) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Rinomina")
+                    TastoAzione(rememberVectorPainter(Icons.Filled.Edit), "Rinomina", Modifier.weight(1f)) {
+                        rinomina = true
                     }
-                    TextButton(
-                        onClick = { elimina = true },
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Elimina")
-                    }
+                    TastoAzione(
+                        rememberVectorPainter(Icons.Filled.Delete), "Elimina", Modifier.weight(1f),
+                        colore = MaterialTheme.colorScheme.error,
+                    ) { elimina = true }
                 }
             }
         }
@@ -582,6 +601,9 @@ fun DialogoSalva(wav: File) {
     var nome by rememberSaveable { mutableStateOf(nomePredefinito(InCorso.inizio(c))) }
     var presetId by rememberSaveable { mutableStateOf(Prefs.presetId(c)) }
     var cartella by rememberSaveable { mutableStateOf(Prefs.cartella(c)) }
+    var trascrivi by rememberSaveable { mutableStateOf(Prefs.trascriviDopo(c)) }
+    val modelloPronto = remember { Modello.pronto(c) }
+    val testoDalVivo = remember { DalVivo.inUso || InCorso.trascrizione(c).exists() }
     var conferma by remember { mutableStateOf(false) }
     val scegli = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
         if (u != null) {
@@ -629,12 +651,30 @@ fun DialogoSalva(wav: File) {
                         Text(Archivio.nomeCartella(c, cartella), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = { scegli.launch(null) }) { Text("Cambia") }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Testo", style = MaterialTheme.typography.titleSmall)
+                    when {
+                        testoDalVivo -> Text(
+                            "✓ Il testo fatto dal vivo viene salvato con la registrazione.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        modelloPronto -> RigaInterruttore(
+                            "Trascrivi in testo",
+                            "Dopo il salvataggio, in sottofondo. Puoi farlo anche più tardi col tasto «Trascrivi».",
+                            trascrivi,
+                        ) { trascrivi = it }
+                        else -> Text(
+                            "Per avere il testo scarica prima il modello (Impostazioni › Trascrizione).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             if (!av.inCorso) {
-                TextButton(onClick = { Salvataggio.salva(c, wav, nome, preset(presetId), cartella) }) { Text("Salva") }
+                TextButton(onClick = { Salvataggio.salva(c, wav, nome, preset(presetId), cartella, trascrivi) }) { Text("Salva") }
             }
         },
         dismissButton = {
@@ -697,15 +737,12 @@ fun Impostazioni(indietro: () -> Unit) {
             Titolo("Dove salvare")
             Text(Archivio.nomeCartella(c, cartella), style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { scegli.launch(null) }) { Text("Scegli cartella") }
-                if (cartella != null) {
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = {
-                        Prefs.setCartella(c, null)
-                        cartella = null
-                    }) { Text("Usa quella del telefono") }
-                }
+            OutlinedButton(onClick = { scegli.launch(null) }) { Text("Scegli cartella") }
+            if (cartella != null) {
+                TextButton(onClick = {
+                    Prefs.setCartella(c, null)
+                    cartella = null
+                }) { Text("Torna alla cartella Recordings del telefono") }
             }
 
             Titolo("Formato predefinito")

@@ -128,7 +128,7 @@ object Modello {
         if (pronto(c)) {
             if (idInCorso(c).isNotEmpty()) sp(c).edit().clear().apply()
             stato.value = Stato.Pronto
-            if (prima !is Stato.Pronto && Trascrizioni.coda.value.isNotEmpty()) TrascrizioneService.avvia(c)
+            if (prima !is Stato.Pronto && Trascrizioni.coda.value.isNotEmpty()) Lavoratore.avvia(c)
             return
         }
         val ids = idInCorso(c)
@@ -179,31 +179,83 @@ object Modello {
     }
 }
 
-/** Porta l'audio a 16 kHz mono (quello che vogliono VAD e Parakeet), un pezzo alla volta. */
+/**
+ * Porta l'audio a 16 kHz mono (quello che vogliono VAD e Parakeet), un pezzo alla volta.
+ * Da 48 kHz (le nostre registrazioni) usa un vero filtro passa-basso: senza, i suoni acuti
+ * (s, z, f) si "ripiegano" sulle frequenze della voce e il modello capisce peggio.
+ */
 class A16k(private val srIn: Int) {
+    private val k = if (srIn >= 16000 && srIn % 16000 == 0) srIn / 16000 else 0
+
+    // Filtro FIR (sinc con finestra di Blackman), taglio a ~7,2 kHz
+    private val h: FloatArray = if (k > 1) {
+        val n = 21 * k
+        val fc = 0.45 / k // frequenza di taglio rispetto alla frequenza d'ingresso
+        val m = (n - 1) / 2.0
+        val v = DoubleArray(n) { i ->
+            val x = i - m
+            val sinc = if (x == 0.0) 2 * fc else Math.sin(2 * Math.PI * fc * x) / (Math.PI * x)
+            val w = 0.42 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)) + 0.08 * Math.cos(4 * Math.PI * i / (n - 1))
+            sinc * w
+        }
+        val s = v.sum()
+        FloatArray(n) { (v[it] / s).toFloat() }
+    } else FloatArray(0)
+    private var storia = FloatArray(maxOf(h.size - 1, 0))
+    private var off = 0
+
+    // Ripiego per frequenze strane (mai usato con le nostre registrazioni): media semplice
     private val passo = srIn / 16000.0
     private val mezzo = maxOf(passo / 2, 0.5)
     private var buf = FloatArray(0)
-    private var base = 0L // indice assoluto di buf[0]
-    private var j = 0L // prossimo campione in uscita
+    private var base = 0L
+    private var j = 0L
 
-    fun processa(x: FloatArray, n: Int = x.size): FloatArray {
-        if (srIn == 16000) return x.copyOf(n)
+    fun processa(x: FloatArray, n: Int = x.size): FloatArray = when {
+        k == 1 -> x.copyOf(n)
+        k > 1 -> fir(x, n)
+        else -> media(x, n)
+    }
+
+    private fun fir(x: FloatArray, n: Int): FloatArray {
+        val nh = h.size
+        val w = FloatArray(storia.size + n)
+        storia.copyInto(w)
+        x.copyInto(w, storia.size, 0, n)
+        var t = nh - 1 + off
+        val out = FloatArray(maxOf(0, (w.size - t + k - 1) / k))
+        var q = 0
+        while (t < w.size) {
+            var s = 0f
+            var i = 0
+            while (i < nh) {
+                s += h[i] * w[t - i]
+                i++
+            }
+            out[q++] = s
+            t += k
+        }
+        off = t - w.size
+        storia = w.copyOfRange(w.size - (nh - 1), w.size)
+        return if (q == out.size) out else out.copyOf(q)
+    }
+
+    private fun media(x: FloatArray, n: Int): FloatArray {
         val unito = FloatArray(buf.size + n)
         buf.copyInto(unito)
         x.copyInto(unito, buf.size, 0, n)
         buf = unito
         val fine = base + buf.size
         val out = FloatArray(((fine - base) / passo).toInt() + 2)
-        var k = 0
-        while (k < out.size) {
+        var q = 0
+        while (q < out.size) {
             val centro = j * passo
             val a = maxOf(base, Math.round(centro - mezzo))
             val b = maxOf(a + 1, Math.round(centro + mezzo))
             if (b > fine) break
             var s = 0f
             for (i in a until b) s += buf[(i - base).toInt()]
-            out[k++] = s / (b - a)
+            out[q++] = s / (b - a)
             j++
         }
         val prossimo = maxOf(0L, Math.round(j * passo - mezzo))
@@ -212,15 +264,18 @@ class A16k(private val srIn: Int) {
             buf = buf.copyOfRange(togli, buf.size)
             base += togli
         }
-        return out.copyOf(k)
+        return out.copyOf(q)
     }
 }
 
 /**
- * Motore: Silero VAD divide il parlato sulle pause, Parakeet trascrive ogni pezzo.
+ * Motore: Silero VAD trova dove si parla; i pezzi vicini vengono uniti (pause brevi comprese)
+ * fino a [maxSecondi], e Parakeet li trascrive con un po' di margine prima e dopo.
+ * Così il modello ha il contesto della frase intera e non taglia l'inizio delle parole.
+ * Un pezzo si chiude quando chi parla fa una pausa di almeno 1,5 s (= nuovo paragrafo).
  * Il modello resta caricato finché non si chiama close() (circa 1 GB di RAM).
  */
-class Trascrittore(c: Context, thread: Int = 2) : AutoCloseable {
+class Trascrittore(c: Context, private val maxSecondi: Int = 25, thread: Int = 2) : AutoCloseable {
     private val dir = Modello.cartella(c)?.path ?: error("modello non trovato")
     private val rec = OfflineRecognizer(
         config = OfflineRecognizerConfig(
@@ -243,6 +298,22 @@ class Trascrittore(c: Context, thread: Int = 2) : AutoCloseable {
     private val finestra = 512
     private var resto = FloatArray(0)
 
+    private companion object {
+        const val SR = 16000
+        const val MARGINE = SR / 4 // 0,25 s prima e dopo il parlato
+        const val PAUSA = SR * 3 / 2 // 1,5 s di silenzio chiudono il pezzo
+        const val TIENI = SR * 23 // audio sempre tenuto da parte (il VAD segnala un parlato fino a 20 s dopo)
+    }
+
+    // Audio a 16 kHz tenuto da parte per ritagliare i pezzi: buf[0] è il campione assoluto bufInizio
+    private var buf = FloatArray(SR * 60)
+    private var bufInizio = 0L
+    private var bufLen = 0
+    private var dati = 0L
+    // Pezzo in costruzione [pInizio, pFine) in campioni assoluti; -1 = nessuno
+    private var pInizio = -1L
+    private var pFine = -1L
+
     /** Da chiamare all'inizio di ogni audio: i tempi ripartono da zero */
     fun nuovoAudio() {
         vad?.release()
@@ -251,30 +322,39 @@ class Trascrittore(c: Context, thread: Int = 2) : AutoCloseable {
                 sileroVadModelConfig = SileroVadModelConfig(
                     model = "$dir/silero_vad.onnx",
                     threshold = 0.5f,
-                    minSilenceDuration = 0.5f,
-                    minSpeechDuration = 0.25f,
+                    minSilenceDuration = 0.4f,
+                    minSpeechDuration = 0.15f,
                     windowSize = finestra,
                     maxSpeechDuration = 20f,
                 ),
-                sampleRate = 16000,
+                sampleRate = SR,
                 numThreads = 1,
                 provider = "cpu",
             )
         )
         resto = FloatArray(0)
+        bufInizio = 0L
+        bufLen = 0
+        dati = 0L
+        pInizio = -1L
+        pFine = -1L
     }
 
-    /** Audio a 16 kHz; per ogni pezzo di parlato finito chiama [emetti] */
+    /** Audio a 16 kHz; per ogni pezzo trascritto chiama [emetti] */
     fun accetta(x: FloatArray, emetti: (Segmento) -> Unit) {
         val v = vad ?: error("nuovoAudio() non chiamato")
-        val dati = if (resto.isEmpty()) x else resto + x
+        aggiungi(x)
+        val tutto = if (resto.isEmpty()) x else resto + x
         var i = 0
-        while (i + finestra <= dati.size) {
-            v.acceptWaveform(dati.copyOfRange(i, i + finestra))
+        while (i + finestra <= tutto.size) {
+            v.acceptWaveform(tutto.copyOfRange(i, i + finestra))
             i += finestra
             svuota(v, emetti)
         }
-        resto = dati.copyOfRange(i, dati.size)
+        resto = tutto.copyOfRange(i, tutto.size)
+        // Pausa lunga dopo l'ultimo parlato: il pezzo è finito, lo trascrivo subito
+        if (pInizio >= 0 && dati - pFine > PAUSA + SR / 2) chiudi(emetti)
+        accorcia()
     }
 
     fun fine(emetti: (Segmento) -> Unit) {
@@ -285,24 +365,67 @@ class Trascrittore(c: Context, thread: Int = 2) : AutoCloseable {
         }
         v.flush()
         svuota(v, emetti)
+        chiudi(emetti)
+    }
+
+    private fun aggiungi(x: FloatArray) {
+        if (bufLen + x.size > buf.size) buf = buf.copyOf(maxOf(buf.size * 2, bufLen + x.size))
+        x.copyInto(buf, bufLen)
+        bufLen += x.size
+        dati += x.size
+    }
+
+    /** Butta l'audio che non può più servire */
+    private fun accorcia() {
+        var da = dati - TIENI
+        if (pInizio >= 0) da = minOf(da, pInizio - MARGINE)
+        val togli = (da - bufInizio).toInt()
+        if (togli > SR * 10) {
+            System.arraycopy(buf, togli, buf, 0, bufLen - togli)
+            bufLen -= togli
+            bufInizio += togli
+        }
     }
 
     private fun svuota(v: Vad, emetti: (Segmento) -> Unit) {
         while (!v.empty()) {
             val s = v.front()
             v.pop()
-            val st = rec.createStream()
-            try {
-                st.acceptWaveform(s.samples, 16000)
-                rec.decode(st)
-                val t = rec.getResult(st).text.trim()
-                if (t.isNotEmpty()) {
-                    val inizio = s.start * 1000 / 16000
-                    emetti(Segmento(inizio, inizio + s.samples.size * 1000L / 16000, t))
+            val a = s.start
+            val b = s.start + s.samples.size
+            when {
+                pInizio < 0 -> {
+                    pInizio = a
+                    pFine = b
                 }
-            } finally {
-                st.release()
+                a - pFine >= PAUSA || b - pInizio > maxSecondi * SR -> {
+                    chiudi(emetti)
+                    pInizio = a
+                    pFine = b
+                }
+                else -> pFine = maxOf(pFine, b)
             }
+        }
+    }
+
+    private fun chiudi(emetti: (Segmento) -> Unit) {
+        if (pInizio < 0) return
+        val da = maxOf(pInizio - MARGINE, bufInizio)
+        val a = minOf(pFine + MARGINE, bufInizio + bufLen)
+        val inizioMs = pInizio * 1000 / SR
+        val fineMs = pFine * 1000 / SR
+        pInizio = -1L
+        pFine = -1L
+        if (a - da < SR / 10) return
+        val pezzo = buf.copyOfRange((da - bufInizio).toInt(), (a - bufInizio).toInt())
+        val st = rec.createStream()
+        try {
+            st.acceptWaveform(pezzo, SR)
+            rec.decode(st)
+            val t = rec.getResult(st).text.trim()
+            if (t.isNotEmpty()) emetti(Segmento(inizioMs, fineMs, t))
+        } finally {
+            st.release()
         }
     }
 
@@ -402,6 +525,9 @@ object Trascrizioni {
     val coda = MutableStateFlow<List<String>>(emptyList())
     val lavoro = MutableStateFlow<Lavoro?>(null)
 
+    /** Registrazioni la cui trascrizione non è riuscita (id -> motivo), finché non si riprova */
+    val errori = MutableStateFlow<Map<String, String>>(emptyMap())
+
     /** Testo che compare mentre registri con "dal vivo" acceso */
     val dalVivo = MutableStateFlow<List<Segmento>>(emptyList())
 
@@ -427,8 +553,19 @@ object Trascrizioni {
     }
 
     fun accoda(c: Context, id: String) {
-        synchronized(this) { if (id !in coda.value) impostaCoda(c, coda.value + id) }
-        TrascrizioneService.avvia(c)
+        synchronized(this) {
+            errori.value = errori.value - id
+            if (id !in coda.value) impostaCoda(c, coda.value + id)
+        }
+        Lavoratore.avvia(c)
+    }
+
+    fun segnaErrore(c: Context, id: String, motivo: String) {
+        synchronized(this) {
+            impostaCoda(c, coda.value - id)
+            errori.value = errori.value + (id to motivo)
+        }
+        Diario.scrivi(c, "trascrizione non riuscita ($id): $motivo")
     }
 
     fun togliDallaCoda(c: Context, id: String) = synchronized(this) { impostaCoda(c, coda.value - id) }
@@ -466,7 +603,26 @@ object Trascrizioni {
         file(c, id).delete()
         audio(c, id).delete()
         togliDallaCoda(c, id)
-        synchronized(this) { pronte.value = pronte.value - id }
+        synchronized(this) {
+            pronte.value = pronte.value - id
+            errori.value = errori.value - id
+        }
+    }
+}
+
+/**
+ * Piccolo registro in Android/data/<app>/files/registro.txt (errori e tempi, mai il testo trascritto):
+ * su questo telefono i messaggi dell'app non compaiono nel logcat, così si leggono con adb.
+ */
+object Diario {
+    fun scrivi(c: Context, msg: String) {
+        Log.i(TAG, msg)
+        runCatching {
+            val f = File(c.getExternalFilesDir(null) ?: return, "registro.txt")
+            if (f.length() > 200_000) f.delete()
+            val ora = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ITALY).format(java.util.Date())
+            f.appendText("$ora  $msg\n")
+        }
     }
 }
 
@@ -552,7 +708,7 @@ object DalVivo {
         val t0 = SystemClock.elapsedRealtime()
         var t: Trascrittore? = null
         try {
-            t = Trascrittore(c)
+            t = Trascrittore(c, maxSecondi = 15) // pezzi più corti: il testo compare prima
             t.nuovoAudio()
             val r = A16k(Wav.SAMPLE_RATE)
             val emetti: (Segmento) -> Unit = { s ->
@@ -570,6 +726,7 @@ object DalVivo {
             }
         } catch (e: Throwable) {
             Log.e(TAG, "dal vivo", e)
+            Diario.scrivi(c, "dal vivo non riuscito: ${e.javaClass.simpleName}: ${e.message}")
             accetta = false
             coda.clear()
             Registratore.messaggio.value = "Trascrizione dal vivo non riuscita: ${e.message ?: e.javaClass.simpleName}"

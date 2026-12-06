@@ -15,7 +15,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -26,63 +25,39 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Trascrive in sottofondo le registrazioni in coda, una alla volta (anche a schermo spento).
+ * Trascrive le registrazioni in coda, una alla volta, in un thread dell'app.
+ * Il servizio in primo piano ([TrascrizioneService]) serve solo a non farla chiudere da Android
+ * a schermo spento: se Android non lo permette, la trascrizione va avanti lo stesso finché l'app è aperta.
  * Il modello si carica una volta per tutta la coda e poi si libera la memoria.
  */
-class TrascrizioneService : Service() {
+object Lavoratore {
+    @Volatile
+    var attivo = false
+        private set
 
-    companion object {
-        private const val CANALE = "trascrizione"
-        private const val ID_NOTIFICA = 2
-
-        @Volatile
-        var attivo = false
-            private set
-
-        /** Parte solo se il modello c'è; se Android non lo permette ora, la coda resta e riparte alla prossima apertura */
-        fun avvia(c: Context) {
-            if (!Modello.pronto(c) || Trascrizioni.coda.value.isEmpty()) return
-            runCatching {
-                ContextCompat.startForegroundService(c, Intent(c, TrascrizioneService::class.java))
-            }.onFailure { Log.w(TAG, "trascrizione rimandata: ${it.message}") }
-        }
-    }
-
-    private var thread: Thread? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     private val principale = Handler(Looper.getMainLooper())
-    private var ultimaNotifica = 0L
 
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onCreate() {
-        super.onCreate()
-        Libreria.carica(this)
-        Trascrizioni.carica(this)
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        creaCanale()
-        val tipo = if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-        else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        try {
-            ServiceCompat.startForeground(this, ID_NOTIFICA, notifica("Preparo la trascrizione…", null), tipo)
-        } catch (e: Exception) {
-            Log.w(TAG, "startForeground", e)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (thread == null) {
+    fun avvia(c: Context) {
+        val app = c.applicationContext
+        if (!Modello.pronto(app) || Trascrizioni.coda.value.isEmpty()) return
+        synchronized(this) {
+            if (attivo) return
             attivo = true
-            thread = Thread({ lavora() }, "trascrizione").also { it.start() }
         }
-        return START_NOT_STICKY
+        Thread({ ciclo(app) }, "trascrizione").start()
+        runCatching {
+            ContextCompat.startForegroundService(app, Intent(app, TrascrizioneService::class.java))
+        }.onFailure { Diario.scrivi(app, "servizio non avviato: ${it.javaClass.simpleName}: ${it.message}") }
     }
 
-    private fun lavora() {
-        prendiWake()
+    private fun ciclo(c: Context) {
+        val wl = c.getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RecordingTranscription:trascrive")
+            ?.apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L)
+            }
         var t: Trascrittore? = null
-        var ok = true
         try {
             // Con la trascrizione dal vivo in corso aspetto: due modelli insieme occuperebbero troppa RAM
             while (DalVivo.inUso) Thread.sleep(1000)
@@ -90,46 +65,47 @@ class TrascrizioneService : Service() {
                 val id = Trascrizioni.coda.value.firstOrNull() ?: break
                 val r = Libreria.elenco.value.firstOrNull { it.id == id }
                 if (r == null) {
-                    Trascrizioni.elimina(this, id)
+                    Trascrizioni.elimina(c, id)
                     continue
                 }
-                if (t == null) {
-                    Trascrizioni.lavoro.value = Trascrizioni.Lavoro(r.id, r.nome, 0f)
-                    t = Trascrittore(this)
-                }
                 try {
-                    trascrivi(t, r)
+                    val motore = t ?: run {
+                        Trascrizioni.lavoro.value = Trascrizioni.Lavoro(r.id, r.nome, 0f)
+                        val t0 = SystemClock.elapsedRealtime()
+                        Trascrittore(c).also {
+                            t = it
+                            Diario.scrivi(c, "modello caricato in ${SystemClock.elapsedRealtime() - t0} ms")
+                        }
+                    }
+                    trascrivi(c, motore, r)
+                    Trascrizioni.togliDallaCoda(c, id)
+                    Trascrizioni.audio(c, id).delete()
                 } catch (e: Throwable) {
-                    Log.e(TAG, "trascrizione ${r.nome}", e)
-                    Registratore.messaggio.value =
-                        "Trascrizione di «${r.nome}» non riuscita: ${e.message ?: e.javaClass.simpleName}"
+                    Trascrizioni.segnaErrore(c, id, "${e.javaClass.simpleName}: ${e.message ?: ""}")
+                    Registratore.messaggio.value = "Trascrizione di «${r.nome}» non riuscita"
+                    // Se non si è caricato nemmeno il modello, inutile provare le altre
+                    if (t == null) {
+                        Trascrizioni.coda.value.forEach { Trascrizioni.segnaErrore(c, it, "modello non caricato") }
+                        break
+                    }
                 }
-                Trascrizioni.togliDallaCoda(this, id)
-                Trascrizioni.audio(this, id).delete()
             }
         } catch (e: Throwable) {
-            ok = false
-            Log.e(TAG, "trascrizione", e)
-            Registratore.messaggio.value = "Trascrizione non riuscita: ${e.message ?: e.javaClass.simpleName}"
+            Diario.scrivi(c, "errore nel ciclo: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             runCatching { t?.close() }
-            rilasciaWake()
+            wl?.let { if (it.isHeld) it.release() }
             Trascrizioni.lavoro.value = null
             principale.post {
-                thread = null
-                // Se nel frattempo è arrivata un'altra registrazione, continuo
-                if (ok && Trascrizioni.coda.value.isNotEmpty()) {
-                    thread = Thread({ lavora() }, "trascrizione").also { it.start() }
-                } else {
-                    attivo = false
-                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
+                synchronized(this) { attivo = false }
+                TrascrizioneService.finisci(c)
+                // Se nel frattempo è arrivata un'altra registrazione, riparto
+                if (Trascrizioni.coda.value.isNotEmpty()) avvia(c)
             }
         }
     }
 
-    private fun trascrivi(t: Trascrittore, r: Registrazione) {
+    private fun trascrivi(c: Context, t: Trascrittore, r: Registrazione) {
         val t0 = SystemClock.elapsedRealtime()
         val segmenti = ArrayList<Segmento>()
         val emetti: (Segmento) -> Unit = { segmenti += it }
@@ -139,19 +115,20 @@ class TrascrizioneService : Service() {
             if (pc != ultimo) {
                 ultimo = pc
                 Trascrizioni.lavoro.value = Trascrizioni.Lavoro(r.id, r.nome, p)
-                aggiornaNotifica(r.nome, p)
+                TrascrizioneService.aggiornaNotifica(c, r.nome, p)
             }
         }
         progresso(0f)
         t.nuovoAudio()
 
-        val wav = Trascrizioni.audio(this, r.id)
-        if (wav.exists()) {
+        val wav = Trascrizioni.audio(c, r.id)
+        val daWav = wav.exists()
+        if (daWav) {
             leggiWav(wav, t, emetti, progresso)
         } else {
             var ric: A16k? = null
             var srRic = 0
-            Decodifica.leggi(this, Uri.parse(r.uri)) { x, sr, p ->
+            Decodifica.leggi(c, Uri.parse(r.uri)) { x, sr, p ->
                 if (ric == null || sr != srRic) {
                     ric = A16k(sr)
                     srRic = sr
@@ -162,10 +139,13 @@ class TrascrizioneService : Service() {
         }
         t.fine(emetti)
         val ms = SystemClock.elapsedRealtime() - t0
+        Diario.scrivi(
+            c, "trascritta: ${r.durataMs / 1000} s di audio in ${ms / 1000} s, ${segmenti.size} pezzi" +
+                if (daWav) " (dal WAV)" else " (dal file ${r.formato})"
+        )
         // Se nel frattempo la registrazione è stata eliminata, il testo non serve più
         if (Libreria.elenco.value.none { it.id == r.id }) return
-        Trascrizioni.salva(this, r.id, segmenti, ms)
-        Log.i(TAG, "trascritta «${r.nome}»: ${r.durataMs / 1000} s di audio in ${ms / 1000} s (${segmenti.size} pezzi)")
+        Trascrizioni.salva(c, r.id, segmenti, ms)
     }
 
     /** Il WAV della registrazione (48 kHz mono 16 bit) */
@@ -193,59 +173,110 @@ class TrascrizioneService : Service() {
             }
         }
     }
+}
 
-    private fun prendiWake() {
-        if (wakeLock?.isHeld == true) return
-        wakeLock = getSystemService(PowerManager::class.java)
-            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RecordingTranscription:trascrive")
-            ?.apply {
-                setReferenceCounted(false)
-                acquire(6 * 60 * 60 * 1000L)
+/**
+ * Servizio in primo piano con la notifica dell'avanzamento: tiene viva l'app mentre [Lavoratore] trascrive.
+ * Prova più tipi di servizio, perché alcuni telefoni ne rifiutano qualcuno.
+ */
+class TrascrizioneService : Service() {
+
+    companion object {
+        private const val CANALE = "trascrizione"
+        private const val ID_NOTIFICA = 2
+
+        @Volatile
+        private var istanza: TrascrizioneService? = null
+
+        @Volatile
+        private var ultimaNotifica = 0L
+
+        /** Chiamato dal thread principale quando la coda è finita */
+        fun finisci(c: Context) {
+            istanza?.chiudi()
+            runCatching { c.getSystemService(NotificationManager::class.java)?.cancel(ID_NOTIFICA) }
+        }
+
+        fun aggiornaNotifica(c: Context, nome: String, p: Float) {
+            val ora = SystemClock.elapsedRealtime()
+            if (ora - ultimaNotifica < 1000 && p < 1f) return
+            ultimaNotifica = ora
+            runCatching {
+                creaCanale(c)
+                c.getSystemService(NotificationManager::class.java)
+                    ?.notify(ID_NOTIFICA, notifica(c, "Trascrivo «$nome»", p))
             }
-    }
+        }
 
-    private fun rilasciaWake() {
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
-    }
+        private fun creaCanale(c: Context) {
+            val nm = c.getSystemService(NotificationManager::class.java) ?: return
+            if (nm.getNotificationChannel(CANALE) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CANALE, "Trascrizione", NotificationManager.IMPORTANCE_LOW).apply {
+                        description = "Avanzamento della trascrizione sul telefono"
+                        setShowBadge(false)
+                    }
+                )
+            }
+        }
 
-    private fun creaCanale() {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CANALE) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CANALE, "Trascrizione", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Avanzamento della trascrizione sul telefono"
-                    setShowBadge(false)
-                }
+        private fun notifica(c: Context, titolo: String, p: Float?): Notification {
+            val apri = PendingIntent.getActivity(
+                c, 10, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
+            val b = NotificationCompat.Builder(c, CANALE)
+                .setSmallIcon(R.drawable.ic_mic)
+                .setContentTitle(titolo)
+                .setContentIntent(apri)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            if (p == null) b.setProgress(0, 0, true)
+            else b.setProgress(100, (p * 100).toInt(), false).setContentText("${(p * 100).toInt()}%")
+            return b.build()
         }
     }
 
-    private fun notifica(titolo: String, p: Float?): Notification {
-        val apri = PendingIntent.getActivity(
-            this, 10, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val b = NotificationCompat.Builder(this, CANALE)
-            .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle(titolo)
-            .setContentIntent(apri)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-        if (p == null) b.setProgress(0, 0, true)
-        else b.setProgress(100, (p * 100).toInt(), false).setContentText("${(p * 100).toInt()}%")
-        return b.build()
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        istanza = this
     }
 
-    private fun aggiornaNotifica(nome: String, p: Float) {
-        val ora = SystemClock.elapsedRealtime()
-        if (ora - ultimaNotifica < 1000 && p < 1f) return
-        ultimaNotifica = ora
-        runCatching {
-            getSystemService(NotificationManager::class.java)
-                ?.notify(ID_NOTIFICA, notifica("Trascrivo «$nome»", p))
+    override fun onDestroy() {
+        if (istanza === this) istanza = null
+        super.onDestroy()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        creaCanale(this)
+        val tipi = buildList {
+            if (Build.VERSION.SDK_INT >= 35) add(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING to "mediaProcessing")
+            add(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC to "dataSync")
+            if (Build.VERSION.SDK_INT >= 34) add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE to "specialUse")
         }
+        var ok = false
+        for ((tipo, nome) in tipi) {
+            try {
+                ServiceCompat.startForeground(this, ID_NOTIFICA, notifica(this, "Preparo la trascrizione…", null), tipo)
+                Diario.scrivi(this, "servizio in primo piano: $nome")
+                ok = true
+                break
+            } catch (e: Exception) {
+                Diario.scrivi(this, "servizio $nome rifiutato: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        // Se Android li rifiuta tutti mi fermo subito (altrimenti chiuderebbe l'app con un errore):
+        // la trascrizione continua lo stesso finché l'app resta aperta.
+        if (!ok || !Lavoratore.attivo) chiudi()
+        return START_NOT_STICKY
+    }
+
+    private fun chiudi() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 }

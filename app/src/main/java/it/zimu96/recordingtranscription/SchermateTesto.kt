@@ -18,12 +18,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,7 +51,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,29 +103,25 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
         },
         bottomBar = {
             Surface(tonalElevation = 3.dp) {
-                Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
                     val testo = { testoSemplice(r, seg ?: emptyList()) }
-                    OutlinedButton(onClick = {
+                    val ok = par.isNotEmpty()
+                    TastoAzione(painterResource(R.drawable.ic_copia), "Copia", Modifier.weight(1f), abilitato = ok) {
                         c.getSystemService(ClipboardManager::class.java)
                             ?.setPrimaryClip(ClipData.newPlainText(r.nome, testo()))
                         // Da Android 13 il sistema mostra già il suo avviso
                         if (Build.VERSION.SDK_INT < 33) Toast.makeText(c, "Testo copiato", Toast.LENGTH_SHORT).show()
-                    }, modifier = Modifier.weight(1f), enabled = par.isNotEmpty()) { Text("Copia") }
-                    OutlinedButton(onClick = {
+                    }
+                    TastoAzione(rememberVectorPainter(Icons.Filled.Share), "Condividi", Modifier.weight(1f), abilitato = ok) {
                         val i = Intent(Intent.ACTION_SEND)
                             .setType("text/plain")
                             .putExtra(Intent.EXTRA_SUBJECT, r.nome)
                             .putExtra(Intent.EXTRA_TEXT, testo())
                         c.startActivity(Intent.createChooser(i, "Condividi il testo"))
-                    }, modifier = Modifier.weight(1f), enabled = par.isNotEmpty()) { Text("Condividi") }
-                    OutlinedButton(
-                        onClick = { esporta.launch("${r.nome}.txt") },
-                        modifier = Modifier.weight(1f),
-                        enabled = par.isNotEmpty(),
-                    ) { Text(".txt") }
+                    }
+                    TastoAzione(painterResource(R.drawable.ic_scarica), "Salva .txt", Modifier.weight(1f), abilitato = ok) {
+                        esporta.launch("${r.nome}.txt")
+                    }
                 }
             }
         },
@@ -212,6 +216,31 @@ fun CardDalVivo(vivo: List<Segmento>) {
     }
 }
 
+/** Tasto con l'icona sopra e la scritta sotto (una riga sola, anche con i caratteri grandi) */
+@Composable
+fun TastoAzione(
+    icona: Painter,
+    testo: String,
+    modifier: Modifier = Modifier,
+    colore: Color = MaterialTheme.colorScheme.primary,
+    abilitato: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val col = if (abilitato) colore else colore.copy(alpha = 0.38f)
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = abilitato, onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icona, contentDescription = null, tint = col, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            testo, color = col, style = MaterialTheme.typography.labelLarge,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 fun RigaInterruttore(
     titolo: String,
@@ -301,8 +330,8 @@ fun SezioneTrascrizione() {
 
     Spacer(Modifier.height(6.dp))
     RigaInterruttore(
-        "Trascrivi dopo ogni registrazione",
-        "Appena salvi, il telefono la trascrive in sottofondo, anche a schermo spento. Poi si ferma e non consuma più.",
+        "«Trascrivi in testo» già acceso",
+        "Alla fine della registrazione l'interruttore «Trascrivi in testo» parte acceso. Spento: scegli tu ogni volta.",
         dopo,
     ) {
         dopo = it

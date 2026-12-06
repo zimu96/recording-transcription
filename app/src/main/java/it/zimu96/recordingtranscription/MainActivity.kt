@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
         Registratore.controllaRecupero(this)
         Modello.aggiorna(this)
         // Trascrizioni rimaste in coda (app chiusa, o Android non aveva permesso di partire)
-        if (!TrascrizioneService.attivo) TrascrizioneService.avvia(this)
+        Lavoratore.avvia(this)
         val app = applicationContext
         Thread { Libreria.verifica(app) }.start()
     }

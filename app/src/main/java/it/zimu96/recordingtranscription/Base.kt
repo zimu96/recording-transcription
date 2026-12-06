@@ -167,9 +167,9 @@ object Prefs {
     fun chiediAllaFine(c: Context): Boolean = sp(c).getBoolean("chiedi", true)
     fun setChiediAllaFine(c: Context, v: Boolean) = sp(c).edit().putBoolean("chiedi", v).apply()
 
-    /** Trascrivere da sola ogni registrazione appena salvata */
-    fun trascriviDopo(c: Context): Boolean = sp(c).getBoolean("trascriviDopo", true)
-    fun setTrascriviDopo(c: Context, v: Boolean) = sp(c).edit().putBoolean("trascriviDopo", v).apply()
+    /** Interruttore «Trascrivi in testo» già acceso alla fine della registrazione (spento di partenza: scegli tu) */
+    fun trascriviDopo(c: Context): Boolean = sp(c).getBoolean("trascriviSempre", false)
+    fun setTrascriviDopo(c: Context, v: Boolean) = sp(c).edit().putBoolean("trascriviSempre", v).apply()
 
     /** Trascrivere mentre si registra (consuma più batteria): spento di partenza */
     fun dalVivo(c: Context): Boolean = sp(c).getBoolean("dalVivo", false)
