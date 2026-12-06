@@ -19,7 +19,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "0.1.$buildNumber"
+        versionName = "0.2.$buildNumber"
 
         // Solo i telefoni a 64 bit (come il Realme): APK più piccolo
         ndk {
@@ -54,6 +54,13 @@ android {
         }
     }
 
+    // sherpa-onnx: serve solo la libreria JNI (+ onnxruntime); le API C/C++ no
+    packaging {
+        jniLibs {
+            excludes += listOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -78,4 +85,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    // Trascrizione sul telefono (Parakeet): sherpa-onnx, scaricato dal workflow in app/libs
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
 }

@@ -9,6 +9,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Solo per aprire la richiesta "togli il limite di batteria" (la sceglie l'utente) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Internet serve solo per scaricare una volta il modello di trascrizione: l'audio non esce mai -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Trascrizione in sottofondo (anche a schermo spento) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
 
     <application
         android:label="@string/app_name"
@@ -34,6 +39,12 @@
             android:name=".RecorderService"
             android:exported="false"
             android:foregroundServiceType="microphone"
+            android:stopWithTask="false" />
+
+        <service
+            android:name=".TrascrizioneService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|mediaProcessing"
             android:stopWithTask="false" />
     </application>
 </manifest>

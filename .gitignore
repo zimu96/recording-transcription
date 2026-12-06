@@ -11,3 +11,5 @@ local.properties
 *.keystore
 chiave-firma/
 apk/
+# sherpa-onnx lo scarica il workflow (52 MB)
+app/libs/

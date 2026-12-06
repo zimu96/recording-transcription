@@ -43,6 +43,14 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/rt.jks"
           echo "RT_KEYSTORE=$RUNNER_TEMP/rt.jks" >> "$GITHUB_ENV"
 
+      # Motore di trascrizione: sherpa-onnx (Apache-2.0), versione e impronta fisse
+      - name: sherpa-onnx
+        run: |
+          mkdir -p app/libs
+          curl -sSL -o app/libs/sherpa-onnx-2.0.3.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
+          echo "4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx-2.0.3.aar" | sha256sum -c -
+
       - name: Build APK
         env:
           RT_KEYSTORE_PASSWORD: ${{ secrets.RT_KEYSTORE_PASSWORD }}

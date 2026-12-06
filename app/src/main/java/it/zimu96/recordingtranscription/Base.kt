@@ -107,6 +107,9 @@ object InCorso {
     fun wav(c: Context) = File(c.filesDir, "in-corso.wav")
     private fun inizioFile(c: Context) = File(c.filesDir, "in-corso.inizio")
 
+    /** Testo trascritto dal vivo durante questa registrazione */
+    fun trascrizione(c: Context) = File(c.filesDir, "in-corso.trascrizione.json")
+
     fun segnaInizio(c: Context) = inizioFile(c).writeText(System.currentTimeMillis().toString())
 
     fun inizio(c: Context): Long =
@@ -115,6 +118,7 @@ object InCorso {
     fun pulisci(c: Context) {
         wav(c).delete()
         inizioFile(c).delete()
+        trascrizione(c).delete()
     }
 }
 
@@ -162,6 +166,14 @@ object Prefs {
 
     fun chiediAllaFine(c: Context): Boolean = sp(c).getBoolean("chiedi", true)
     fun setChiediAllaFine(c: Context, v: Boolean) = sp(c).edit().putBoolean("chiedi", v).apply()
+
+    /** Trascrivere da sola ogni registrazione appena salvata */
+    fun trascriviDopo(c: Context): Boolean = sp(c).getBoolean("trascriviDopo", true)
+    fun setTrascriviDopo(c: Context, v: Boolean) = sp(c).edit().putBoolean("trascriviDopo", v).apply()
+
+    /** Trascrivere mentre si registra (consuma più batteria): spento di partenza */
+    fun dalVivo(c: Context): Boolean = sp(c).getBoolean("dalVivo", false)
+    fun setDalVivo(c: Context, v: Boolean) = sp(c).edit().putBoolean("dalVivo", v).apply()
 }
 
 fun tempo(ms: Long): String {

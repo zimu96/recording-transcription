@@ -192,7 +192,10 @@ object Libreria {
         val u = Uri.parse(r.uri)
         val ok = runCatching { Archivio.eliminaUri(c, u) }.getOrDefault(false)
         val sparito = ok || runCatching { Archivio.nomeVero(c, u) == null }.getOrDefault(false)
-        if (sparito) synchronized(this) { imposta(c, elenco.value.filterNot { it.id == r.id }) }
+        if (sparito) {
+            synchronized(this) { imposta(c, elenco.value.filterNot { it.id == r.id }) }
+            Trascrizioni.elimina(c, r.id)
+        }
         return sparito
     }
 
@@ -215,6 +218,7 @@ object Libreria {
         synchronized(this) {
             imposta(c, elenco.value.mapNotNull { if (it.id in aggiornati) aggiornati[it.id] else it })
         }
+        aggiornati.filterValues { it == null }.keys.forEach { Trascrizioni.elimina(c, it) }
     }
 }
 
@@ -257,19 +261,25 @@ object Salvataggio {
                 }
                 Archivio.completa(app, u)
                 val nomeVero = runCatching { Archivio.nomeVero(app, u) }.getOrNull() ?: nomeFile
-                Libreria.aggiungi(
-                    app,
-                    Registrazione(
-                        id = UUID.randomUUID().toString(),
-                        nome = nomeVero.substringBeforeLast('.'),
-                        uri = u.toString(),
-                        formato = p.formato.ext,
-                        durataMs = durata,
-                        byte = Archivio.peso(app, u),
-                        data = inizio,
-                        cartella = Archivio.nomeCartella(app, cartella),
-                    )
+                val nuova = Registrazione(
+                    id = UUID.randomUUID().toString(),
+                    nome = nomeVero.substringBeforeLast('.'),
+                    uri = u.toString(),
+                    formato = p.formato.ext,
+                    durataMs = durata,
+                    byte = Archivio.peso(app, u),
+                    data = inizio,
+                    cartella = Archivio.nomeCartella(app, cartella),
                 )
+                Libreria.aggiungi(app, nuova)
+                // Trascrizione: quella fatta dal vivo se c'è, altrimenti in coda (dal WAV, qualità piena)
+                DalVivo.attendi()
+                if (!Trascrizioni.adotta(app, InCorso.trascrizione(app), nuova.id) &&
+                    Prefs.trascriviDopo(app) && Modello.pronto(app) &&
+                    wav.renameTo(Trascrizioni.audio(app, nuova.id))
+                ) {
+                    Trascrizioni.accoda(app, nuova.id)
+                }
                 InCorso.pulisci(app)
                 Registratore.recuperata.value = false
                 Registratore.daSalvare.value = null
@@ -283,6 +293,7 @@ object Salvataggio {
     }
 
     fun scarta(c: Context) {
+        DalVivo.annulla()
         InCorso.pulisci(c.applicationContext)
         Registratore.recuperata.value = false
         Registratore.daSalvare.value = null

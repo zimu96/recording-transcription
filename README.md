@@ -1,8 +1,9 @@
 # Recording Transcription
 
-Registratore vocale per Android (dal 10 in su), tutto sul telefono: niente internet, niente account.
+Registratore vocale per Android (dal 10 in su) con trascrizione, tutto sul telefono: l'audio non esce mai,
+niente account. Internet serve solo una volta, per scaricare il modello di trascrizione.
 
-## Fase 1 — registratore (questa versione)
+## Fase 1 — registratore
 - Registra anche a schermo spento, con l'app in sottofondo e chiudendola dalle recenti
   (servizio in primo piano con notifica: tempo, Pausa / Riprendi, Ferma e salva).
 - Se Android chiude l'app durante una registrazione, alla riapertura quello registrato viene recuperato.
@@ -12,10 +13,20 @@ Registratore vocale per Android (dal 10 in su), tutto sul telefono: niente inter
 - Elenco delle registrazioni con lettore, Condividi, Rinomina, Elimina.
 - Impostazioni: cartella predefinita, formato predefinito, chiedere o no alla fine, batteria.
 
+## Fase 2 — trascrizione (questa versione)
+- Motore: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.3 (Apache 2.0), scaricato dal workflow
+  con impronta sha256 fissa (non sta nel repository).
+- Modello: Parakeet TDT 0.6B v3 int8 di NVIDIA (CC-BY-4.0, 25 lingue, punteggiatura), ~672 MB,
+  scaricato dall'app una volta sola e solo col Wi-Fi in `Android/data/it.zimu96.recordingtranscription/files/modello`.
+  Silero VAD (0,6 MB) divide il parlato sulle pause.
+- Dopo ogni registrazione (interruttore, acceso di partenza): servizio in sottofondo, una registrazione alla volta,
+  dal WAV a piena qualità; poi il modello viene tolto dalla memoria.
+- Dal vivo (interruttore, spento di partenza): il testo compare mentre si registra; alla fine è già pronto.
+- Testo diviso in paragrafi quando c'è una pausa di almeno 1,5 s (o il paragrafo è lungo e la frase è finita).
+- Schermata del testo: Copia, Condividi, Salva .txt (con il nome della registrazione), Trascrivi di nuovo.
+
 ## Prossime fasi
-- Fase 2: trascrizione sul telefono (Parakeet di NVIDIA), dopo la registrazione oppure dal vivo
-  (interruttore nelle Impostazioni, spento di partenza per risparmiare batteria); copia, condividi, esporta .txt.
-- Fase 3: testo diviso in paragrafi sulle pause, citazioni in evidenza; traduzione.
+- Traduzione; tasto «Cerca aggiornamenti».
 
 ## Come si compila
 Su GitHub Actions a ogni push (`.github/workflows/build.yml`): APK firmato con chiave fissa

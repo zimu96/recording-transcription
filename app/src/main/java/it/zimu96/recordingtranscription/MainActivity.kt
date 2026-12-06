@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Libreria.carica(this)
+        Trascrizioni.carica(this)
         gestisci(intent)
         setContent { Tema { App() } }
     }
@@ -29,6 +30,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Registratore.controllaRecupero(this)
+        Modello.aggiorna(this)
+        // Trascrizioni rimaste in coda (app chiusa, o Android non aveva permesso di partire)
+        if (!TrascrizioneService.attivo) TrascrizioneService.avvia(this)
         val app = applicationContext
         Thread { Libreria.verifica(app) }.start()
     }

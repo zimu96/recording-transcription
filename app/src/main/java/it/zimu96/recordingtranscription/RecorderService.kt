@@ -113,6 +113,12 @@ class RecorderService : Service() {
         fermare = false
         msRegistrati = 0L
         InCorso.segnaInizio(this)
+        InCorso.trascrizione(this).delete()
+        Trascrizioni.dalVivo.value = emptyList()
+        // Dal vivo solo se acceso nelle Impostazioni e se il modello non sta già lavorando (troppa RAM)
+        if (Prefs.dalVivo(this) && Modello.pronto(this) && !TrascrizioneService.attivo && !DalVivo.inUso) {
+            DalVivo.avvia(this)
+        }
         Registratore.info.value = Registratore.Info(Registratore.Stato.REGISTRA)
         prendiWake()
         thread = Thread({ ciclo(wav) }, "registrazione").also { it.start() }
@@ -181,6 +187,7 @@ class RecorderService : Service() {
                     if (a > picco) picco = a
                 }
                 out.write(byte, 0, n * 2)
+                DalVivo.metti(pcm, n)
                 scritti += n * 2
                 msRegistrati = scritti * 1000 / (sr * 2)
                 Registratore.info.value =
@@ -223,9 +230,11 @@ class RecorderService : Service() {
         Registratore.info.value = Registratore.Info()
         val wav = InCorso.wav(this)
         if (wav.exists() && Wav.durataMs(wav) >= 300) {
+            DalVivo.termina() // finisce l'ultimo pezzo mentre compare la finestra di salvataggio
             Registratore.recuperata.value = false
             Registratore.daSalvare.value = wav
         } else {
+            DalVivo.annulla()
             InCorso.pulisci(this)
         }
     }

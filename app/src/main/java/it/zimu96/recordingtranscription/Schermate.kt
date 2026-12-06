@@ -44,6 +44,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -135,11 +136,18 @@ fun Tema(content: @Composable () -> Unit) {
 fun App() {
     val c = LocalContext.current
     var impostazioni by rememberSaveable { mutableStateOf(false) }
-    if (impostazioni) {
-        BackHandler { impostazioni = false }
-        Impostazioni(indietro = { impostazioni = false })
-    } else {
-        Home(apriImpostazioni = { impostazioni = true })
+    var testoDi by rememberSaveable { mutableStateOf<String?>(null) }
+    val idTesto = testoDi
+    when {
+        impostazioni -> {
+            BackHandler { impostazioni = false }
+            Impostazioni(indietro = { impostazioni = false })
+        }
+        idTesto != null -> {
+            BackHandler { testoDi = null }
+            SchermataTesto(idTesto, indietro = { testoDi = null })
+        }
+        else -> Home(apriImpostazioni = { impostazioni = true }, apriTesto = { testoDi = it })
     }
 
     val daSalvare by Registratore.daSalvare.collectAsStateWithLifecycle()
@@ -155,13 +163,18 @@ fun App() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Home(apriImpostazioni: () -> Unit) {
+fun Home(apriImpostazioni: () -> Unit, apriTesto: (String) -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     val elenco by Libreria.elenco.collectAsStateWithLifecycle()
     val info by Registratore.info.collectAsStateWithLifecycle()
     val av by Salvataggio.avanzamento.collectAsStateWithLifecycle()
     val errore by Registratore.messaggio.collectAsStateWithLifecycle()
+    val pronte by Trascrizioni.pronte.collectAsStateWithLifecycle()
+    val coda by Trascrizioni.coda.collectAsStateWithLifecycle()
+    val lavoro by Trascrizioni.lavoro.collectAsStateWithLifecycle()
+    val modello by Modello.stato.collectAsStateWithLifecycle()
+    val vivo by Trascrizioni.dalVivo.collectAsStateWithLifecycle()
     var aperta by rememberSaveable { mutableStateOf<String?>(null) }
     var batteriaOk by remember { mutableStateOf(batteriaLibera(c)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { batteriaOk = batteriaLibera(c) }
@@ -214,6 +227,10 @@ fun Home(apriImpostazioni: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!batteriaOk) item { AvvisoBatteria(c) }
+            val registrando = info.stato != Registratore.Stato.FERMO
+            if (registrando && (vivo.isNotEmpty() || (Prefs.dalVivo(c) && modello is Modello.Stato.Pronto))) {
+                item { CardDalVivo(vivo) }
+            }
             if (elenco.isEmpty()) {
                 item {
                     Text(
@@ -225,7 +242,23 @@ fun Home(apriImpostazioni: () -> Unit) {
                 }
             }
             items(elenco, key = { it.id }) { r ->
-                Voce(r, aperta == r.id) { aperta = if (aperta == r.id) null else r.id }
+                val lv = lavoro
+                val statoTesto = when {
+                    lv != null && lv.id == r.id -> "Trascrivo… ${(lv.progresso * 100).toInt()}%"
+                    r.id in coda -> "In coda per la trascrizione"
+                    else -> null
+                }
+                Voce(
+                    r = r,
+                    aperta = aperta == r.id,
+                    haTesto = r.id in pronte,
+                    statoTesto = statoTesto,
+                    modelloPronto = modello is Modello.Stato.Pronto,
+                    tocca = { aperta = if (aperta == r.id) null else r.id },
+                    apriTesto = { apriTesto(r.id) },
+                    trascrivi = { Trascrizioni.accoda(c, r.id) },
+                    apriImpostazioni = apriImpostazioni,
+                )
             }
         }
     }
@@ -307,7 +340,17 @@ fun BarraRegistrazione(info: Registratore.Info, registra: () -> Unit) {
 }
 
 @Composable
-fun Voce(r: Registrazione, aperta: Boolean, tocca: () -> Unit) {
+fun Voce(
+    r: Registrazione,
+    aperta: Boolean,
+    haTesto: Boolean,
+    statoTesto: String?,
+    modelloPronto: Boolean,
+    tocca: () -> Unit,
+    apriTesto: () -> Unit,
+    trascrivi: () -> Unit,
+    apriImpostazioni: () -> Unit,
+) {
     val c = LocalContext.current
     var rinomina by remember { mutableStateOf(false) }
     var elimina by remember { mutableStateOf(false) }
@@ -320,9 +363,24 @@ fun Voce(r: Registrazione, aperta: Boolean, tocca: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val riga = statoTesto ?: if (haTesto) "Trascrizione pronta" else null
+            if (riga != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(riga, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
         }
         if (aperta) {
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    when {
+                        haTesto -> FilledTonalButton(onClick = apriTesto) { Text("Leggi il testo") }
+                        statoTesto != null -> {}
+                        modelloPronto -> OutlinedButton(onClick = trascrivi) { Text("Trascrivi") }
+                        else -> TextButton(onClick = apriImpostazioni) {
+                            Text("Per trascrivere scarica il modello (Impostazioni)")
+                        }
+                    }
+                }
                 Lettore(r)
                 Text(r.cartella, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -659,27 +717,16 @@ fun Impostazioni(indietro: () -> Unit) {
             }
 
             Titolo("Alla fine della registrazione")
-            Row(
-                Modifier.fillMaxWidth().clickable {
-                    chiedi = !chiedi
-                    Prefs.setChiediAllaFine(c, chiedi)
-                },
-                verticalAlignment = Alignment.CenterVertically,
+            RigaInterruttore(
+                "Chiedi nome, formato e cartella",
+                "Se è spento salva subito con data e ora, nel formato e nella cartella scelti qui sopra.",
+                chiedi,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Chiedi nome, formato e cartella", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Se è spento salva subito con data e ora, nel formato e nella cartella scelti qui sopra.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Switch(checked = chiedi, onCheckedChange = {
-                    chiedi = it
-                    Prefs.setChiediAllaFine(c, it)
-                })
+                chiedi = it
+                Prefs.setChiediAllaFine(c, it)
             }
+
+            SezioneTrascrizione()
 
             Titolo("Batteria e schermo spento")
             if (batteriaOk) {
@@ -713,7 +760,8 @@ fun Impostazioni(indietro: () -> Unit) {
             Titolo("Informazioni")
             Text("Recording Transcription ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Tutto resta sul telefono: niente internet, niente account. MP3 creato con LAME (licenza LGPL).",
+                "Tutto resta sul telefono, niente account. Internet serve solo per scaricare il modello di trascrizione. " +
+                    "MP3 creato con LAME (licenza LGPL); trascrizione con sherpa-onnx (Apache 2.0) e Parakeet di NVIDIA (CC-BY-4.0).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -723,7 +771,7 @@ fun Impostazioni(indietro: () -> Unit) {
 }
 
 @Composable
-private fun Titolo(t: String) {
+fun Titolo(t: String) {
     Spacer(Modifier.height(20.dp))
     Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     Spacer(Modifier.height(6.dp))
