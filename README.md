@@ -36,8 +36,29 @@ niente account. Internet serve solo una volta, per scaricare il modello di trasc
   Rinominando un audio che ne fa parte, l'app chiede se rinominare anche il testo unito.
 - Scorciatoia: tenendo premuta l'icona, «Registra» parte subito senza aprire l'app (`AvviaActivity`).
 
+## Registrare a parti, carica, spazio, Converti
+- Due modalità, scelte ai lati del tasto rosso (l'app ricorda l'ultima) o dalle due scorciatoie dell'icona:
+  **Normale** (un file) e **A parti** (congressi, riunioni). A parti: «Nuova parte» chiude il file e ne apre
+  subito un altro senza perdere audio (`Sessione.kt`, parti in `filesDir/parti/` finché non sono salvate);
+  «Fine» chiede nome, «Trascrivi le parti» e «Unisci i testi in uno solo». «Fine» senza «Nuova parte» =
+  registrazione normale. La modalità si cambia anche mentre registri.
+- Accanto all'ora vera di ogni paragrafo c'è il minuto nel file (anche nel .txt); toccandolo l'audio parte da lì.
+- «Trascrivi solo quando è in carica» (spento di partenza): la coda aspetta il caricatore (`CaricaJob`,
+  JobScheduler); «Trascrivi adesso» parte comunque.
+- Spazio: avviso prima di registrare se c'è posto per meno di un'ora; durante, avviso sotto i 30 minuti e
+  stop automatico (con salvataggio) quando non ci sarebbe più posto per salvare.
+- «Converti»: altro formato con peso stimato; «Tieni solo il convertito» (stesso id: testo e orari restano)
+  o «Tieni tutti e due».
+
+## Aggiornamenti dall'app
+- Il workflow pubblica ogni APK nelle Releases del repository (private), tag `build-<numero>`, restano le ultime 3.
+- «Cerca aggiornamenti» (Impostazioni) legge l'ultima Release con una chiave di SOLA LETTURA
+  (fine-grained token, solo questo repository, «Contents: read»), messa nell'APK al momento della compilazione
+  dal secret `RT_UPDATE_TOKEN`: non sta mai nel codice. Installa sopra la versione vecchia con PackageInstaller
+  (Android chiede conferma): dati e impostazioni restano. Il repository resta privato.
+
 ## Prossime fasi
-- Traduzione; tasto «Cerca aggiornamenti» (repository privato: niente repo pubblico).
+- Traduzione.
 
 ## Come si compila
 Su GitHub Actions a ogni push (`.github/workflows/build.yml`): APK firmato con chiave fissa

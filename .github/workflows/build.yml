@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write  # serve per pubblicare l'APK nelle Releases (private come il repository)
   actions: write   # serve per cancellare gli APK e le compilazioni vecchie
 
 jobs:
@@ -54,6 +54,7 @@ jobs:
       - name: Build APK
         env:
           RT_KEYSTORE_PASSWORD: ${{ secrets.RT_KEYSTORE_PASSWORD }}
+          RT_UPDATE_TOKEN: ${{ secrets.RT_UPDATE_TOKEN }}
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename APK
@@ -64,6 +65,22 @@ jobs:
         with:
           name: recording-transcription
           path: recording-transcription.apk
+
+      # «Cerca aggiornamenti» nell'app legge l'ultima versione da qui (Releases private: serve la chiave)
+      - name: Pubblica nelle Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_number }}
+        run: |
+          gh release create "build-$RUN" recording-transcription.apk -R "$REPO" \
+            --target "$GITHUB_SHA" --title "0.2.$RUN" --notes "Versione 0.2.$RUN"
+          # Restano solo le ultime 3 versioni
+          gh release list -R "$REPO" --limit 100 --json tagName,createdAt \
+            -q 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
+          while read -r t; do
+            gh release delete "$t" -R "$REPO" --cleanup-tag -y && echo "Versione vecchia eliminata: $t"
+          done
 
       # Resta solo l'APK appena creato: niente rischio di scaricare quello sbagliato
       - name: Elimina gli APK e le compilazioni vecchie

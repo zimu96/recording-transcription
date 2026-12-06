@@ -5,6 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -37,9 +42,23 @@ object Lavoratore {
 
     private val principale = Handler(Looper.getMainLooper())
 
+    /** Con «Trascrivi solo quando è in carica» acceso e il telefono staccato passano solo quelle chieste «adesso» */
+    private fun prossima(c: Context): String? {
+        val coda = Trascrizioni.coda.value
+        if (coda.isEmpty()) return null
+        if (!Prefs.soloInCarica(c) || Carica.controlla(c)) return coda.first()
+        val subito = Trascrizioni.subito.value
+        return coda.firstOrNull { it in subito }
+    }
+
     fun avvia(c: Context) {
         val app = c.applicationContext
         if (!Modello.pronto(app) || Trascrizioni.coda.value.isEmpty()) return
+        if (prossima(app) == null) {
+            // Aspettano la carica: Android mi richiama quando attacchi il caricatore
+            CaricaJob.programma(app)
+            return
+        }
         synchronized(this) {
             if (attivo) return
             attivo = true
@@ -62,7 +81,7 @@ object Lavoratore {
             // Con la trascrizione dal vivo in corso aspetto: due modelli insieme occuperebbero troppa RAM
             while (DalVivo.inUso) Thread.sleep(1000)
             while (true) {
-                val id = Trascrizioni.coda.value.firstOrNull() ?: break
+                val id = prossima(c) ?: break
                 val r = Libreria.elenco.value.firstOrNull { it.id == id }
                 if (r == null) {
                     Trascrizioni.elimina(c, id)
@@ -102,7 +121,7 @@ object Lavoratore {
             principale.post {
                 synchronized(this) { attivo = false }
                 TrascrizioneService.finisci(c)
-                // Se nel frattempo è arrivata un'altra registrazione, riparto
+                // Se nel frattempo è arrivata un'altra registrazione, riparto (o aspetto la carica)
                 if (Trascrizioni.coda.value.isNotEmpty()) avvia(c)
             }
         }
@@ -176,6 +195,33 @@ object Lavoratore {
             }
         }
     }
+}
+
+/**
+ * Con «Trascrivi solo quando è in carica»: Android avvia questo lavoro quando attacchi il caricatore
+ * (anche ad app chiusa) e la coda riparte.
+ */
+class CaricaJob : JobService() {
+    companion object {
+        private const val ID = 7
+
+        fun programma(c: Context) {
+            val js = c.getSystemService(JobScheduler::class.java) ?: return
+            if (js.getPendingJob(ID) != null) return
+            val info = JobInfo.Builder(ID, ComponentName(c, CaricaJob::class.java))
+                .setRequiresCharging(true)
+                .build()
+            runCatching { js.schedule(info) }
+                .onFailure { Diario.scrivi(c, "attesa carica non programmata: ${it.message}") }
+        }
+    }
+
+    override fun onStartJob(params: JobParameters?): Boolean {
+        Lavoratore.avvia(applicationContext)
+        return false
+    }
+
+    override fun onStopJob(params: JobParameters?): Boolean = false
 }
 
 /**

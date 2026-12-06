@@ -10,6 +10,9 @@ val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 // Chiave di firma fissa (dai secret di GitHub): con la stessa chiave Android permette di aggiornare l'app
 val keystorePath: String? = System.getenv("RT_KEYSTORE")
 
+// «Cerca aggiornamenti»: chiave di SOLA LETTURA del repository privato (secret di GitHub, mai nel codice)
+val tokenAggiornamenti: String = System.getenv("RT_UPDATE_TOKEN")?.trim() ?: ""
+
 android {
     namespace = "it.zimu96.recordingtranscription"
     compileSdk = 35
@@ -20,6 +23,8 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "0.2.$buildNumber"
+        buildConfigField("String", "TOKEN_AGGIORNAMENTI", "\"$tokenAggiornamenti\"")
+        buildConfigField("String", "REPO_AGGIORNAMENTI", "\"zimu96/recording-transcription\"")
 
         // Solo i telefoni a 64 bit (come il Realme): APK più piccolo
         ndk {

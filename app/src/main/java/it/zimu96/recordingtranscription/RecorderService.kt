@@ -37,6 +37,9 @@ class RecorderService : Service() {
         const val PAUSA = "it.zimu96.recordingtranscription.PAUSA"
         const val RIPRENDI = "it.zimu96.recordingtranscription.RIPRENDI"
         const val FERMA = "it.zimu96.recordingtranscription.FERMA"
+        const val NUOVA_PARTE = "it.zimu96.recordingtranscription.NUOVA_PARTE"
+        const val CAMBIA_MODO = "it.zimu96.recordingtranscription.CAMBIA_MODO"
+        private const val EXTRA_MODO = "modo"
         private const val CANALE = "registrazione"
         private const val ID_NOTIFICA = 1
 
@@ -44,18 +47,33 @@ class RecorderService : Service() {
         var attivo = false
             private set
 
-        fun avvia(c: Context) {
-            ContextCompat.startForegroundService(c, Intent(c, RecorderService::class.java).setAction(AVVIA))
+        /** [modo]: [MODO_NORMALE] (un file) o [MODO_PARTI] (congressi, riunioni) */
+        fun avvia(c: Context, modo: String = Prefs.modo(c)) {
+            Prefs.setModo(c, modo)
+            ContextCompat.startForegroundService(
+                c, Intent(c, RecorderService::class.java).setAction(AVVIA).putExtra(EXTRA_MODO, modo)
+            )
         }
 
         fun comando(c: Context, azione: String) {
             if (attivo) c.startService(Intent(c, RecorderService::class.java).setAction(azione))
+        }
+
+        /** Cambia modalità mentre registri (per esempio se hai premuto il tasto con quella sbagliata) */
+        fun cambiaModo(c: Context, modo: String) {
+            if (attivo) {
+                c.startService(Intent(c, RecorderService::class.java).setAction(CAMBIA_MODO).putExtra(EXTRA_MODO, modo))
+            } else {
+                Prefs.setModo(c, modo)
+            }
         }
     }
 
     @Volatile private var inPausa = false
     @Volatile private var fermare = false
     @Volatile private var msRegistrati = 0L
+    @Volatile private var taglia = false
+    @Volatile private var spazioMin: Long? = null
     private var thread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val principale = Handler(Looper.getMainLooper())
@@ -64,7 +82,7 @@ class RecorderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            AVVIA -> inizia()
+            AVVIA -> inizia(intent.getStringExtra(EXTRA_MODO) ?: Prefs.modo(this))
             PAUSA -> if (attivo && !inPausa) {
                 inPausa = true
                 rilasciaWake()
@@ -76,12 +94,17 @@ class RecorderService : Service() {
                 aggiornaNotifica()
             }
             FERMA -> ferma()
+            NUOVA_PARTE -> if (attivo) taglia = true
+            CAMBIA_MODO -> if (attivo) {
+                Sessione.cambiaModo(this, intent.getStringExtra(EXTRA_MODO) ?: MODO_NORMALE)
+                aggiornaNotifica()
+            }
             else -> if (!attivo) stopSelf()
         }
         return START_NOT_STICKY
     }
 
-    private fun inizia() {
+    private fun inizia(modo: String) {
         creaCanale()
         // Va chiamato subito (entro 5 secondi da startForegroundService), anche se stiamo già registrando
         val ok = try {
@@ -100,8 +123,9 @@ class RecorderService : Service() {
         if (attivo) return
 
         val wav = InCorso.wav(this)
-        if (wav.exists() && wav.length() > Wav.HEADER) {
-            // C'è ancora una registrazione da salvare: non la sovrascrivo
+        Sessione.carica(this)
+        if ((wav.exists() && wav.length() > Wav.HEADER) || Sessione.tagli.value > 0 || Sessione.inAttesa()) {
+            // C'è ancora una registrazione da salvare (o una a parti da chiudere): non la sovrascrivo
             Registratore.controllaRecupero(this)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -111,7 +135,11 @@ class RecorderService : Service() {
         attivo = true
         inPausa = false
         fermare = false
+        taglia = false
         msRegistrati = 0L
+        spazioMin = null
+        Sessione.inizia(this, modo)
+        aggiornaNotifica() // titolo e tasti della modalità scelta
         InCorso.segnaInizio(this)
         InCorso.trascrizione(this).delete()
         Trascrizioni.dalVivo.value = emptyList()
@@ -146,7 +174,8 @@ class RecorderService : Service() {
         val pcm = ShortArray(blocco)
         val byte = ByteArray(blocco * 2)
         var scritti = 0L
-        val out = try {
+        var letture = 0
+        var out = try {
             BufferedOutputStream(FileOutputStream(wav), 1 shl 16)
         } catch (e: Exception) {
             rec.release()
@@ -156,11 +185,37 @@ class RecorderService : Service() {
         try {
             out.write(Wav.intestazione(0))
             while (!fermare) {
+                if (taglia) {
+                    taglia = false
+                    // «Nuova parte»: chiudo questo file e ne apro subito un altro (il microfono non si ferma)
+                    if (scritti >= sr * 2L) {
+                        out.flush()
+                        out.close()
+                        Wav.sistema(wav)
+                        if (!Sessione.consegna(this, wav)) {
+                            erroreDalThread("Non riesco a chiudere la parte")
+                            break
+                        }
+                        InCorso.segnaInizio(this)
+                        out = BufferedOutputStream(FileOutputStream(wav), 1 shl 16)
+                        out.write(Wav.intestazione(0))
+                        scritti = 0L
+                        msRegistrati = 0L
+                        if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) InCorso.segnaAncora(this, 0)
+                        Registratore.info.value = Registratore.Info(
+                            if (inPausa) Registratore.Stato.PAUSA else Registratore.Stato.REGISTRA,
+                            0L, 0f, Sessione.tagli.value + 1, spazioMin,
+                        )
+                        principale.post { aggiornaNotifica() }
+                    }
+                }
                 if (inPausa) {
                     if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         rec.stop()
                         out.flush()
-                        Registratore.info.value = Registratore.Info(Registratore.Stato.PAUSA, msRegistrati)
+                        Registratore.info.value = Registratore.Info(
+                            Registratore.Stato.PAUSA, msRegistrati, 0f, Sessione.tagli.value + 1, spazioMin,
+                        )
                     }
                     Thread.sleep(150)
                     continue
@@ -191,8 +246,21 @@ class RecorderService : Service() {
                 DalVivo.metti(pcm, n)
                 scritti += n * 2
                 msRegistrati = scritti * 1000 / (sr * 2)
-                Registratore.info.value =
-                    Registratore.Info(Registratore.Stato.REGISTRA, msRegistrati, picco / 32768f)
+                Registratore.info.value = Registratore.Info(
+                    Registratore.Stato.REGISTRA, msRegistrati, picco / 32768f, Sessione.tagli.value + 1, spazioMin,
+                )
+                // Ogni 10 secondi: spazio libero. Se sta finendo mi fermo, così quello registrato si salva.
+                if (++letture % 50 == 0) {
+                    if (Spazio.finito(this, msRegistrati)) {
+                        erroreDalThread("Spazio quasi finito: ho fermato la registrazione così non perdi niente")
+                        break
+                    }
+                    val m = Spazio.minuti(this, msRegistrati).takeIf { it < 30 }
+                    if (m != spazioMin) {
+                        spazioMin = m
+                        principale.post { aggiornaNotifica() }
+                    }
+                }
             }
         } catch (e: Exception) {
             erroreDalThread("Registrazione interrotta: ${e.message}")
@@ -230,7 +298,10 @@ class RecorderService : Service() {
         rilasciaWake()
         Registratore.info.value = Registratore.Info()
         val wav = InCorso.wav(this)
-        if (wav.exists() && Wav.durataMs(wav) >= 300) {
+        if (Sessione.tagli.value > 0) {
+            // Registrazione a parti: quello che resta è l'ultima parte, poi la finestra con nome / trascrivi / unisci
+            Sessione.finisci(this, wav)
+        } else if (wav.exists() && Wav.durataMs(wav) >= 300) {
             DalVivo.termina() // finisce l'ultimo pezzo mentre compare la finestra di salvataggio
             Registratore.recuperata.value = false
             Registratore.daSalvare.value = wav
@@ -291,9 +362,16 @@ class RecorderService : Service() {
             this, 2,
             Intent(this, RecorderService::class.java).setAction(if (inPausa) RIPRENDI else PAUSA), flag
         )
+        val parti = Sessione.modo.value == MODO_PARTI
+        val tagli = Sessione.tagli.value
+        val titolo = buildString {
+            if (parti) append("A parti · ")
+            if (parti || tagli > 0) append("parte ${tagli + 1} · ")
+            append(if (inPausa) "in pausa" else "sto registrando")
+        }.replaceFirstChar { it.uppercase() }
         val b = NotificationCompat.Builder(this, CANALE)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle(if (inPausa) "In pausa" else "Sto registrando")
+            .setContentTitle(titolo)
             .setContentIntent(apri)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -305,11 +383,18 @@ class RecorderService : Service() {
                 if (inPausa) R.drawable.ic_mic else R.drawable.ic_pause,
                 if (inPausa) "Riprendi" else "Pausa", pausa
             )
-            .addAction(R.drawable.ic_stop, "Ferma e salva", ferma)
+        if (parti) {
+            val nuova = PendingIntent.getService(
+                this, 3, Intent(this, RecorderService::class.java).setAction(NUOVA_PARTE), flag
+            )
+            b.addAction(R.drawable.ic_mic, "Nuova parte", nuova)
+        }
+        b.addAction(R.drawable.ic_stop, if (parti || tagli > 0) "Fine" else "Ferma e salva", ferma)
+        val spazio = spazioMin?.let { "Spazio per ancora circa $it min" }
         if (inPausa) {
-            b.setContentText("Registrati ${tempo(msRegistrati)}").setShowWhen(false)
+            b.setContentText(spazio ?: "Registrati ${tempo(msRegistrati)}").setShowWhen(false)
         } else {
-            b.setContentText("Tocca per aprire")
+            b.setContentText(spazio ?: "Tocca per aprire")
                 .setUsesChronometer(true)
                 .setShowWhen(true)
                 .setWhen(System.currentTimeMillis() - msRegistrati)

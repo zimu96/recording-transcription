@@ -2,5 +2,7 @@
 <resources>
     <string name="app_name">Recording Transcription</string>
     <string name="scorciatoia_registra">Registra</string>
-    <string name="scorciatoia_registra_lunga">Registra subito</string>
+    <string name="scorciatoia_registra_lunga">Registra (un file)</string>
+    <string name="scorciatoia_parti">Registra a parti</string>
+    <string name="scorciatoia_parti_lunga">Registra a parti (congressi, riunioni)</string>
 </resources>

@@ -1,5 +1,13 @@
 package it.zimu96.recordingtranscription
 
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.text.font.FontFamily
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -75,21 +83,165 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** Paragrafi con l'ora vera in cui sono stati detti (selezionabili) */
+/**
+ * Paragrafi (selezionabili) con l'ora vera in cui sono stati detti e il punto nell'audio.
+ * Se l'audio c'è ancora, toccando l'ora parte l'ascolto da lì ([ascolta] riceve il punto in ms).
+ */
 @Composable
-private fun Paragrafi(data: Long, ancore: String, seg: List<Segmento>) {
+private fun Paragrafi(data: Long, ancore: String, seg: List<Segmento>, ascolta: ((Long) -> Unit)?) {
     val par = remember(seg) { paragrafi(seg) }
     SelectionContainer {
         Column {
             par.forEach { p ->
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    orario(oraVera(data, ancore, p.inizioMs)),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                DisableSelection {
+                    val riga = Modifier.clip(RoundedCornerShape(6.dp))
+                    Row(
+                        if (ascolta != null) riga.clickable { ascolta(p.inizioMs) }.padding(vertical = 2.dp, horizontal = 2.dp)
+                        else riga,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (ascolta != null) {
+                            Icon(
+                                painterResource(R.drawable.ic_play), contentDescription = "Ascolta da qui",
+                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            orario(oraVera(data, ancore, p.inizioMs)),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            "  ·  minuto ${tempo(p.inizioMs)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Text(p.testo, style = MaterialTheme.typography.bodyLarge)
             }
+        }
+    }
+}
+
+/** Ascolto dal testo: tocchi l'ora di un paragrafo e l'audio parte da quel punto */
+private class Ascolto(private val c: Context) {
+    var uri by mutableStateOf<String?>(null)
+        private set
+    var titolo by mutableStateOf("")
+        private set
+    var suona by mutableStateOf(false)
+    var pos by mutableLongStateOf(0L)
+    var durata by mutableLongStateOf(1L)
+        private set
+    private var mp: MediaPlayer? = null
+
+    fun da(u: String, ms: Long, t: String) {
+        if (u != uri || mp == null) {
+            rilascia()
+            val nuovo = runCatching {
+                MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    setDataSource(c, Uri.parse(u))
+                    prepare()
+                    setOnCompletionListener { suona = false }
+                }
+            }.getOrNull()
+            if (nuovo == null) {
+                Toast.makeText(c, "Non riesco ad aprire l'audio", Toast.LENGTH_SHORT).show()
+                return
+            }
+            mp = nuovo
+            uri = u
+            durata = nuovo.duration.toLong().coerceAtLeast(1)
+        }
+        titolo = t
+        mp?.let {
+            it.seekTo(ms, MediaPlayer.SEEK_CLOSEST)
+            it.start()
+        }
+        pos = ms
+        suona = true
+    }
+
+    fun pausaOGioca() {
+        mp?.let {
+            if (it.isPlaying) {
+                it.pause()
+                suona = false
+            } else {
+                it.start()
+                suona = true
+            }
+        }
+    }
+
+    fun salta(ms: Long) {
+        mp?.let {
+            val p = (it.currentPosition + ms).coerceIn(0L, durata)
+            it.seekTo(p, MediaPlayer.SEEK_CLOSEST)
+            pos = p
+        }
+    }
+
+    fun aggiorna() {
+        mp?.let { pos = it.currentPosition.toLong() }
+    }
+
+    fun rilascia() {
+        runCatching { mp?.release() }
+        mp = null
+        uri = null
+        suona = false
+    }
+}
+
+@Composable
+private fun rememberAscolto(): Ascolto {
+    val c = LocalContext.current
+    val a = remember { Ascolto(c) }
+    DisposableEffect(Unit) { onDispose { a.rilascia() } }
+    LaunchedEffect(a.suona) {
+        while (a.suona) {
+            a.aggiorna()
+            delay(250)
+        }
+    }
+    return a
+}
+
+/** Barra dell'ascolto, sopra Copia / Condividi / Salva .txt */
+@Composable
+private fun BarraAscolto(a: Ascolto) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { a.pausaOGioca() }) {
+                Icon(
+                    painterResource(if (a.suona) R.drawable.ic_pause else R.drawable.ic_play),
+                    contentDescription = if (a.suona) "Pausa" else "Ascolta",
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(a.titolo, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${tempo(a.pos)} / ${tempo(a.durata)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            TextButton(onClick = { a.salta(-10_000) }) { Text("−10 s") }
+            TextButton(onClick = { a.salta(10_000) }) { Text("+10 s") }
+            IconButton(onClick = { a.rilascia() }) { Icon(Icons.Filled.Close, contentDescription = "Chiudi l'ascolto") }
         }
     }
 }
@@ -139,6 +291,7 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
     LaunchedEffect(info == null) { if (info == null) indietro() }
     if (info == null) return
     val r = elenco.firstOrNull { it.id == id }
+    val ascolto = rememberAscolto()
 
     val seg by produceState<List<Segmento>?>(null, id) {
         value = withContext(Dispatchers.IO) { Trascrizioni.leggi(c, id) }
@@ -157,7 +310,12 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
                 },
             )
         },
-        bottomBar = { BarraTesto(info.nome, !vuoto) { testoSemplice(info, seg ?: emptyList()) } },
+        bottomBar = {
+            Column {
+                if (ascolto.uri != null) BarraAscolto(ascolto)
+                BarraTesto(info.nome, !vuoto) { testoSemplice(info, seg ?: emptyList()) }
+            }
+        },
     ) { pad ->
         Column(
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())
@@ -176,12 +334,13 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
                     modifier = Modifier.padding(top = 10.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                else -> Paragrafi(info.data, info.ancore, s)
+                else -> Paragrafi(info.data, info.ancore, s, r?.let { rr -> { ms: Long -> ascolto.da(rr.uri, ms, rr.nome) } })
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "Trascritto sul telefono con ${Modello.NOME}. Accanto a ogni paragrafo l'ora in cui è stato detto. " +
-                    "Tieni premuto sul testo per selezionarne una parte.",
+                "Trascritto sul telefono con ${Modello.NOME}. Sopra ogni paragrafo l'ora in cui è stato detto e il minuto " +
+                    "nella registrazione" + (if (r != null) ": toccali per ascoltare da lì" else "") +
+                    ". Tieni premuto sul testo per selezionarne una parte.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -228,6 +387,8 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
         value = withContext(Dispatchers.IO) { Unioni.leggi(c, id) }
     }
     val attesa = remember(u, coda, lavoro, testi) { if (u.pronto) 0 else u.parti.count { Unioni.inAttesa(it) } }
+    val elenco by Libreria.elenco.collectAsStateWithLifecycle()
+    val ascolto = rememberAscolto()
 
     Scaffold(
         topBar = {
@@ -241,8 +402,11 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
             )
         },
         bottomBar = {
-            BarraTesto(u.nome, parti?.any { !it.segmenti.isNullOrEmpty() } == true) {
-                testoUnito(u, parti ?: emptyList())
+            Column {
+                if (ascolto.uri != null) BarraAscolto(ascolto)
+                BarraTesto(u.nome, parti?.any { !it.segmenti.isNullOrEmpty() } == true) {
+                    testoUnito(u, parti ?: emptyList())
+                }
             }
         },
     ) { pad ->
@@ -283,7 +447,11 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
                         modifier = Modifier.padding(top = 8.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    else -> Paragrafi(p.data, p.ancore, seg)
+                    else -> {
+                        // Il minuto è quello dentro l'audio di questa parte
+                        val audio = elenco.firstOrNull { it.id == p.id }
+                        Paragrafi(p.data, p.ancore, seg, audio?.let { a -> { ms: Long -> ascolto.da(a.uri, ms, a.nome) } })
+                    }
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -629,6 +797,7 @@ fun SezioneTrascrizione() {
     val lavoro by Trascrizioni.lavoro.collectAsStateWithLifecycle()
     var dopo by remember { mutableStateOf(Prefs.trascriviDopo(c)) }
     var vivo by remember { mutableStateOf(Prefs.dalVivo(c)) }
+    var soloCarica by remember { mutableStateOf(Prefs.soloInCarica(c)) }
     var conferma by remember { mutableStateOf(false) }
     val totale = Formatter.formatShortFileSize(c, Modello.TOTALE)
 
@@ -690,6 +859,17 @@ fun SezioneTrascrizione() {
     ) {
         dopo = it
         Prefs.setTrascriviDopo(c, it)
+    }
+    RigaInterruttore(
+        "Trascrivi solo quando è in carica",
+        "Le registrazioni da trascrivere aspettano che metti il telefono in carica (anche ad app chiusa). " +
+            "Se ti serve prima, c'è sempre il tasto «Trascrivi adesso».",
+        soloCarica,
+    ) {
+        soloCarica = it
+        Prefs.setSoloInCarica(c, it)
+        // Spento: quelle che aspettavano partono subito
+        if (!it) Lavoratore.avvia(c)
     }
     RigaInterruttore(
         "Trascrivi dal vivo mentre registri",

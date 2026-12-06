@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 
 const val TAG = "RecTrans"
@@ -542,6 +543,9 @@ object Trascrizioni {
     /** Testo che compare mentre registri con "dal vivo" acceso */
     val dalVivo = MutableStateFlow<List<Segmento>>(emptyList())
 
+    /** Da trascrivere subito anche col telefono staccato dal caricatore («Trascrivi adesso») */
+    val subito = MutableStateFlow<Set<String>>(emptySet())
+
     private fun dir(c: Context) = File(c.filesDir, "trascrizioni").apply { mkdirs() }
     fun file(c: Context, id: String) = File(dir(c), "$id.json")
 
@@ -587,23 +591,35 @@ object Trascrizioni {
         sp(c).edit().putString("coda", l.joinToString(",")).apply()
     }
 
-    fun accoda(c: Context, id: String) {
+    /** [adesso] = parte anche se «Trascrivi solo quando è in carica» è acceso e il telefono non è in carica */
+    fun accoda(c: Context, id: String, adesso: Boolean = false) {
         synchronized(this) {
             errori.value = errori.value - id
+            if (adesso) subito.value = subito.value + id
             if (id !in coda.value) impostaCoda(c, coda.value + id)
         }
+        Lavoratore.avvia(c)
+    }
+
+    /** «Trascrivi adesso»: quelle che aspettavano la carica partono subito */
+    fun trascriviAdesso(c: Context, ids: Collection<String> = coda.value) {
+        synchronized(this) { subito.value = subito.value + ids }
         Lavoratore.avvia(c)
     }
 
     fun segnaErrore(c: Context, id: String, motivo: String) {
         synchronized(this) {
             impostaCoda(c, coda.value - id)
+            subito.value = subito.value - id
             errori.value = errori.value + (id to motivo)
         }
         Diario.scrivi(c, "trascrizione non riuscita ($id): $motivo")
     }
 
-    fun togliDallaCoda(c: Context, id: String) = synchronized(this) { impostaCoda(c, coda.value - id) }
+    fun togliDallaCoda(c: Context, id: String) = synchronized(this) {
+        impostaCoda(c, coda.value - id)
+        subito.value = subito.value - id
+    }
 
     private fun anteprimaDi(seg: List<Segmento>): String {
         val t = seg.joinToString(" ") { it.testo }
@@ -734,7 +750,7 @@ fun paragrafi(seg: List<Segmento>): List<Paragrafo> {
     return out
 }
 
-/** Testo per Copia / Condividi / .txt: ogni paragrafo con l'ora vera in cui è stato detto */
+/** Testo per Copia / Condividi / .txt: ogni paragrafo con l'ora vera in cui è stato detto e il punto nell'audio */
 fun testoSemplice(i: InfoTesto, seg: List<Segmento>): String = buildString {
     appendLine(i.nome)
     appendLine("${dataBreve(i.data)} · durata ${tempo(i.durataMs)}")
@@ -744,7 +760,7 @@ fun testoSemplice(i: InfoTesto, seg: List<Segmento>): String = buildString {
 fun aggiungiParagrafi(sb: StringBuilder, data: Long, ancore: String, seg: List<Segmento>) {
     for (p in paragrafi(seg)) {
         sb.appendLine()
-        sb.appendLine("[${orario(oraVera(data, ancore, p.inizioMs))}] ${p.testo}")
+        sb.appendLine("[${orario(oraVera(data, ancore, p.inizioMs))} · ${tempo(p.inizioMs)}] ${p.testo}")
     }
 }
 
@@ -753,18 +769,23 @@ fun aggiungiParagrafi(sb: StringBuilder, data: Long, ancore: String, seg: List<S
  * un thread a parte lo trascrive. Alla fine il testo è già pronto (stesso modello: niente seconda passata).
  */
 object DalVivo {
-    private val coda = LinkedBlockingQueue<FloatArray>()
-    private val FINE = FloatArray(0)
+    /** «Nuova parte»: il testo fin qui va in [file]; [fatto] scatta quando è scritto */
+    private class Taglio(val file: File, val fatto: CountDownLatch)
+
+    private val coda = LinkedBlockingQueue<Any>()
+    private val FINE = Any()
 
     @Volatile private var thread: Thread? = null
     @Volatile private var annullato = false
     @Volatile private var accetta = false
+    @Volatile private var salvaFinale = true
 
     val inUso: Boolean get() = thread != null
 
     fun avvia(c: Context) {
         coda.clear()
         annullato = false
+        salvaFinale = true
         accetta = true
         Trascrizioni.dalVivo.value = emptyList()
         val app = c.applicationContext
@@ -775,11 +796,21 @@ object DalVivo {
         if (accetta) coda.offer(FloatArray(n) { pcm[it] / 32768f })
     }
 
-    fun termina() {
+    /** [salva] = false: non scrive il testo finale (registrazione a parti: è già stato tagliato) */
+    fun termina(salva: Boolean = true) {
         if (accetta) {
+            salvaFinale = salva
             accetta = false
             coda.offer(FINE)
         }
+    }
+
+    /** Registrazione a parti: chiude il testo della parte finita in [file]. null se il dal vivo non è acceso. */
+    fun taglia(file: File): CountDownLatch? {
+        if (!accetta) return null
+        val t = Taglio(file, CountDownLatch(1))
+        coda.offer(t)
+        return t.fatto
     }
 
     fun annulla() {
@@ -794,12 +825,12 @@ object DalVivo {
 
     private fun lavora(c: Context) {
         val segmenti = ArrayList<Segmento>()
-        val t0 = SystemClock.elapsedRealtime()
+        var t0 = SystemClock.elapsedRealtime()
         var t: Trascrittore? = null
         try {
             t = Trascrittore(c, maxSecondi = 15) // pezzi più corti: il testo compare prima
             t.nuovoAudio()
-            val r = A16k(Wav.SAMPLE_RATE)
+            var r = A16k(Wav.SAMPLE_RATE)
             val emetti: (Segmento) -> Unit = { s ->
                 segmenti += s
                 Trascrizioni.dalVivo.value = segmenti.toList()
@@ -807,9 +838,26 @@ object DalVivo {
             while (true) {
                 val x = coda.take()
                 if (x === FINE) break
-                if (!annullato) t.accetta(r.processa(x), emetti)
+                if (x is Taglio) {
+                    // Fine di una parte: il suo testo va nel suo file, poi si riparte da zero (stesso modello)
+                    try {
+                        if (!annullato) {
+                            t.fine(emetti)
+                            Trascrizioni.scriviFile(x.file, null, segmenti, SystemClock.elapsedRealtime() - t0)
+                        }
+                    } finally {
+                        x.fatto.countDown()
+                    }
+                    segmenti.clear()
+                    Trascrizioni.dalVivo.value = emptyList()
+                    t.nuovoAudio()
+                    r = A16k(Wav.SAMPLE_RATE)
+                    t0 = SystemClock.elapsedRealtime()
+                    continue
+                }
+                if (!annullato && x is FloatArray) t.accetta(r.processa(x), emetti)
             }
-            if (!annullato) {
+            if (!annullato && salvaFinale) {
                 t.fine(emetti)
                 Trascrizioni.scriviFile(InCorso.trascrizione(c), null, segmenti, SystemClock.elapsedRealtime() - t0)
             }
@@ -817,9 +865,13 @@ object DalVivo {
             Log.e(TAG, "dal vivo", e)
             Diario.scrivi(c, "dal vivo non riuscito: ${e.javaClass.simpleName}: ${e.message}")
             accetta = false
-            coda.clear()
             Registratore.messaggio.value = "Trascrizione dal vivo non riuscita: ${e.message ?: e.javaClass.simpleName}"
         } finally {
+            // Nessuno deve restare ad aspettare un taglio che non arriverà più
+            while (true) {
+                val x = coda.poll() ?: break
+                (x as? Taglio)?.fatto?.countDown()
+            }
             runCatching { t?.close() }
             thread = null
         }

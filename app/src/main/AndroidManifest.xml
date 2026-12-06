@@ -9,8 +9,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Solo per aprire la richiesta "togli il limite di batteria" (la sceglie l'utente) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Internet serve solo per scaricare una volta il modello di trascrizione: l'audio non esce mai -->
+    <!-- Internet serve solo per scaricare il modello di trascrizione e gli aggiornamenti: l'audio non esce mai -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- «Cerca aggiornamenti»: installa la versione nuova sopra la vecchia (chiede sempre conferma) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Trascrizione in sottofondo (anche a schermo spento) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
@@ -34,13 +36,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Tenendo premuta l'icona: «Registra» -->
+            <!-- Tenendo premuta l'icona: «Registra» e «Registra a parti» -->
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Scorciatoia «Registra»: trasparente, avvia la registrazione e si chiude subito -->
+        <!-- Scorciatoie: trasparente, avvia la registrazione e si chiude subito -->
         <activity
             android:name=".AvviaActivity"
             android:exported="false"
@@ -65,5 +67,16 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Trascrizione vocale fatta sul telefono, senza internet" />
         </service>
+
+        <!-- «Trascrivi solo quando è in carica»: Android lo avvia quando attacchi il caricatore -->
+        <service
+            android:name=".CaricaJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Risposta dell'installazione di un aggiornamento (conferma, errore) -->
+        <receiver
+            android:name=".InstallaReceiver"
+            android:exported="false" />
     </application>
 </manifest>

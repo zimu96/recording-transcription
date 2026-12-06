@@ -80,6 +80,24 @@ object Archivio {
             ?: error("non riesco a creare il file nella cartella")
     }
 
+    /**
+     * Crea un file nuovo nella stessa cartella della registrazione [r] (per «Converti»).
+     * Se non si può, lo crea nella cartella delle Impostazioni. Restituisce il file e il nome della cartella.
+     */
+    fun creaAccanto(c: Context, r: Registrazione, nomeFile: String): Pair<Uri, String> {
+        val u = Uri.parse(r.uri)
+        if (inMediaStore(u)) return crea(c, null, nomeFile) to nomeCartella(c, null)
+        val accanto = runCatching {
+            val doc = DocumentsContract.getDocumentId(u)
+            if (!doc.contains('/')) return@runCatching null
+            val padre = DocumentsContract.buildDocumentUriUsingTree(u, doc.substringBeforeLast('/'))
+            DocumentsContract.createDocument(c.contentResolver, padre, "application/octet-stream", nomeFile)
+        }.getOrNull()
+        if (accanto != null) return accanto to r.cartella
+        val cartella = Prefs.cartella(c)
+        return crea(c, cartella, nomeFile) to nomeCartella(c, cartella)
+    }
+
     fun completa(c: Context, u: Uri) {
         if (inMediaStore(u)) {
             c.contentResolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
@@ -186,6 +204,19 @@ object Libreria {
     @Synchronized
     fun aggiungi(c: Context, r: Registrazione) = imposta(c, listOf(r) + elenco.value)
 
+    /** Aggiunge [r] subito dopo la registrazione [dopoId] (la copia convertita accanto all'originale) */
+    @Synchronized
+    fun aggiungiDopo(c: Context, dopoId: String, r: Registrazione) {
+        val l = elenco.value.toMutableList()
+        val i = l.indexOfFirst { it.id == dopoId }
+        l.add(if (i < 0) 0 else i + 1, r)
+        imposta(c, l)
+    }
+
+    /** Stessa registrazione (stesso id: testo e testi uniti restano collegati) con un file nuovo */
+    @Synchronized
+    fun sostituisci(c: Context, r: Registrazione) = imposta(c, elenco.value.map { if (it.id == r.id) r else it })
+
     /** Rinomina il file audio; il suo testo prende lo stesso nome. Restituisce il nome nuovo, o null. */
     fun rinomina(c: Context, r: Registrazione, nuovo: String): String? = runCatching {
         val n = Archivio.rinomina(c, r, nuovo)
@@ -251,43 +282,57 @@ object Salvataggio {
     fun pulisciNome(s: String): String =
         s.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), "-").trim().trimStart('.').ifEmpty { "Registrazione" }
 
+    /**
+     * Converte [wav] nel formato [p], lo scrive nella cartella e lo aggiunge all'elenco.
+     * Se non riesce lancia l'errore e non lascia file a metà.
+     */
+    fun scrivi(
+        app: Context, wav: File, nome: String, p: Preset, cartella: String?,
+        inizio: Long, ancore: String, progresso: (Float) -> Unit,
+    ): Registrazione {
+        var uri: Uri? = null
+        try {
+            val durata = Wav.durataMs(wav)
+            val nomeFile = "${pulisciNome(nome)}.${p.formato.ext}"
+            val u = Archivio.crea(app, cartella, nomeFile)
+            uri = u
+            val out = app.contentResolver.openOutputStream(u, "w") ?: error("non riesco a scrivere il file")
+            BufferedOutputStream(out, 1 shl 16).use { b -> Converti.esegui(app, wav, p, b, progresso) }
+            Archivio.completa(app, u)
+            val nomeVero = runCatching { Archivio.nomeVero(app, u) }.getOrNull() ?: nomeFile
+            val nuova = Registrazione(
+                id = UUID.randomUUID().toString(),
+                nome = nomeVero.substringBeforeLast('.'),
+                uri = u.toString(),
+                formato = p.formato.ext,
+                durataMs = durata,
+                byte = Archivio.peso(app, u),
+                data = inizio,
+                cartella = Archivio.nomeCartella(app, cartella),
+                ancore = ancore,
+            )
+            Libreria.aggiungi(app, nuova)
+            return nuova
+        } catch (e: Throwable) {
+            uri?.let { u -> runCatching { Archivio.eliminaUri(app, u) } }
+            throw e
+        }
+    }
+
     fun salva(c: Context, wav: File, nome: String, p: Preset, cartella: String?, trascrivi: Boolean) {
         if (avanzamento.value.inCorso) return
         val app = c.applicationContext
         avanzamento.value = Avanzamento(inCorso = true)
         scope.launch {
-            var uri: Uri? = null
             try {
-                val durata = Wav.durataMs(wav)
-                val inizio = InCorso.inizio(app)
-                val nomeFile = "${pulisciNome(nome)}.${p.formato.ext}"
-                val u = Archivio.crea(app, cartella, nomeFile)
-                uri = u
-                val out = app.contentResolver.openOutputStream(u, "w") ?: error("non riesco a scrivere il file")
-                BufferedOutputStream(out, 1 shl 16).use { b ->
-                    var ultimo = -1
-                    Converti.esegui(app, wav, p, b) { f ->
-                        val pc = (f * 100).toInt()
-                        if (pc != ultimo) {
-                            ultimo = pc
-                            avanzamento.value = Avanzamento(true, f)
-                        }
+                var ultimo = -1
+                val nuova = scrivi(app, wav, nome, p, cartella, InCorso.inizio(app), InCorso.ancore(app)) { f ->
+                    val pc = (f * 100).toInt()
+                    if (pc != ultimo) {
+                        ultimo = pc
+                        avanzamento.value = Avanzamento(true, f)
                     }
                 }
-                Archivio.completa(app, u)
-                val nomeVero = runCatching { Archivio.nomeVero(app, u) }.getOrNull() ?: nomeFile
-                val nuova = Registrazione(
-                    id = UUID.randomUUID().toString(),
-                    nome = nomeVero.substringBeforeLast('.'),
-                    uri = u.toString(),
-                    formato = p.formato.ext,
-                    durataMs = durata,
-                    byte = Archivio.peso(app, u),
-                    data = inizio,
-                    cartella = Archivio.nomeCartella(app, cartella),
-                    ancore = InCorso.ancore(app),
-                )
-                Libreria.aggiungi(app, nuova)
                 // Trascrizione: quella fatta dal vivo se c'è, altrimenti in coda (dal WAV, qualità piena)
                 DalVivo.attendi()
                 if (!Trascrizioni.adotta(app, InCorso.trascrizione(app), nuova) &&
@@ -297,11 +342,11 @@ object Salvataggio {
                     Trascrizioni.accoda(app, nuova.id)
                 }
                 InCorso.pulisci(app)
+                Sessione.chiudi(app)
                 Registratore.recuperata.value = false
                 Registratore.daSalvare.value = null
-                avanzamento.value = Avanzamento(messaggio = "Salvata: $nomeVero")
+                avanzamento.value = Avanzamento(messaggio = "Salvata: ${nuova.nome}.${nuova.formato}")
             } catch (e: Throwable) {
-                uri?.let { u -> runCatching { Archivio.eliminaUri(app, u) } }
                 avanzamento.value =
                     Avanzamento(messaggio = "Salvataggio non riuscito: ${e.message ?: e.javaClass.simpleName}")
             }
@@ -311,6 +356,7 @@ object Salvataggio {
     fun scarta(c: Context) {
         DalVivo.annulla()
         InCorso.pulisci(c.applicationContext)
+        Sessione.chiudi(c.applicationContext)
         Registratore.recuperata.value = false
         Registratore.daSalvare.value = null
     }

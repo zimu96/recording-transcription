@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -33,9 +34,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -183,6 +186,8 @@ fun App() {
         }
     }
     daSalvare?.let { DialogoSalva(it) }
+    val fineParti by Sessione.daChiudere.collectAsStateWithLifecycle()
+    if (fineParti) DialogoFineParti()
 }
 
 /** Schermata principale: in alto le schede Registrazioni / Testi, in basso il tasto per registrare */
@@ -208,14 +213,24 @@ fun Home(
     val vivo by Trascrizioni.dalVivo.collectAsStateWithLifecycle()
     val errori by Trascrizioni.errori.collectAsStateWithLifecycle()
     val unioni by Unioni.elenco.collectAsStateWithLifecycle()
+    val subito by Trascrizioni.subito.collectAsStateWithLifecycle()
+    val inCarica by Carica.inCarica.collectAsStateWithLifecycle()
+    val conversioni by Conversione.inCorso.collectAsStateWithLifecycle()
+    var soloInCarica by remember { mutableStateOf(Prefs.soloInCarica(c)) }
+    var pocoSpazio by remember { mutableStateOf<Long?>(null) }
     var aperta by rememberSaveable { mutableStateOf<String?>(null) }
     // Registrazioni scelte per unire i testi (si entra tenendo premuta una registrazione)
     var selezione by remember { mutableStateOf(listOf<String>()) }
     var unisci by remember { mutableStateOf(false) }
     var batteriaOk by remember { mutableStateOf(batteriaLibera(c)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { batteriaOk = batteriaLibera(c) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        batteriaOk = batteriaLibera(c)
+        soloInCarica = Prefs.soloInCarica(c)
+    }
     val snack = remember { SnackbarHostState() }
     BackHandler(enabled = selezione.isNotEmpty()) { selezione = emptyList() }
+    // Con «solo in carica» acceso e il telefono staccato: quelle in coda aspettano (tranne le «adesso»)
+    val attesaCarica = if (soloInCarica && !inCarica) coda.filter { it !in subito && it != lavoro?.id } else emptyList()
 
     LaunchedEffect(av.messaggio) {
         av.messaggio?.let {
@@ -230,8 +245,17 @@ fun Home(
         }
     }
 
+    // Prima di partire guardo lo spazio: se è poco lo dico (con meno di un minuto non parto)
+    val partiSeCeSpazio: () -> Unit = {
+        val min = Spazio.minuti(c)
+        when {
+            min < 1 -> scope.launch { snack.showSnackbar("Spazio finito: libera spazio sul telefono per registrare") }
+            min < 60 -> pocoSpazio = min
+            else -> RecorderService.avvia(c)
+        }
+    }
     val permessi = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (haPermesso(c, Manifest.permission.RECORD_AUDIO)) RecorderService.avvia(c)
+        if (haPermesso(c, Manifest.permission.RECORD_AUDIO)) partiSeCeSpazio()
         else scope.launch { snack.showSnackbar("Senza il permesso del microfono non posso registrare") }
     }
     val registra: () -> Unit = {
@@ -241,7 +265,7 @@ fun Home(
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        if (servono.isEmpty()) RecorderService.avvia(c) else permessi.launch(servono.toTypedArray())
+        if (servono.isEmpty()) partiSeCeSpazio() else permessi.launch(servono.toTypedArray())
     }
 
     Scaffold(
@@ -300,6 +324,9 @@ fun Home(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!batteriaOk) item { AvvisoBatteria(c) }
+            if (attesaCarica.isNotEmpty()) {
+                item { AvvisoCarica(attesaCarica.size) { Trascrizioni.trascriviAdesso(c, attesaCarica) } }
+            }
             val registrando = info.stato != Registratore.Stato.FERMO
             if (registrando && (vivo.isNotEmpty() || (Prefs.dalVivo(c) && modello is Modello.Stato.Pronto))) {
                 item { CardDalVivo(vivo) }
@@ -325,8 +352,11 @@ fun Home(
             }
             items(elenco, key = { it.id }) { r ->
                 val lv = lavoro
+                val conv = conversioni[r.id]
                 val statoTesto = when {
+                    conv != null -> "Converto… ${(conv * 100).toInt()}%"
                     lv != null && lv.id == r.id -> "Trascrivo… ${(lv.progresso * 100).toInt()}%"
+                    r.id in attesaCarica -> "In attesa della carica per la trascrizione"
                     r.id in coda -> "In coda per la trascrizione"
                     else -> null
                 }
@@ -338,6 +368,8 @@ fun Home(
                     selezionata = r.id in selezione,
                     haTesto = r.id in testi,
                     statoTesto = statoTesto,
+                    attesaCarica = r.id in attesaCarica,
+                    occupata = conv != null || (lv != null && lv.id == r.id),
                     errore = errori[r.id],
                     modelloPronto = modello is Modello.Stato.Pronto,
                     tocca = {
@@ -349,11 +381,32 @@ fun Home(
                     },
                     tieniPremuto = { if (r.id !in selezione) selezione = selezione + r.id },
                     apriTesto = { apriTesto(r.id) },
-                    trascrivi = { Trascrizioni.accoda(c, r.id) },
+                    // Premuto apposta: parte subito anche se il telefono non è in carica
+                    trascrivi = { Trascrizioni.accoda(c, r.id, adesso = true) },
                     apriImpostazioni = apriImpostazioni,
                 )
             }
         }
+    }
+
+    pocoSpazio?.let { min ->
+        AlertDialog(
+            onDismissRequest = { pocoSpazio = null },
+            title = { Text("Poco spazio") },
+            text = {
+                Text(
+                    "Sul telefono c'è spazio per circa $min minuti di registrazione. " +
+                        "Se finisce, la registrazione si ferma da sola e quello registrato viene salvato."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pocoSpazio = null
+                    RecorderService.avvia(c)
+                }) { Text("Registra lo stesso") }
+            },
+            dismissButton = { TextButton(onClick = { pocoSpazio = null }) { Text("Annulla") } },
+        )
     }
 
     if (unisci) {
@@ -435,27 +488,97 @@ fun AvvisoBatteria(c: Context) {
     }
 }
 
+/** Scelta della modalità: evidenziata quella attiva */
+@Composable
+private fun ChipModo(testo: String, scelto: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (scelto) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        border = BorderStroke(
+            1.dp, if (scelto) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (scelto) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                testo,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (scelto) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * In basso: da fermo il tasto rosso con ai lati le due modalità (Normale / A parti);
+ * mentre registra tempo, livello e tasti (con «A parti» anche «Nuova parte»). La modalità si cambia anche durante.
+ */
 @Composable
 fun BarraRegistrazione(info: Registratore.Info, registra: () -> Unit) {
     val c = LocalContext.current
+    var scelto by remember { mutableStateOf(Prefs.modo(c)) }
+    val modoAttivo by Sessione.modo.collectAsStateWithLifecycle()
+    val tagli by Sessione.tagli.collectAsStateWithLifecycle()
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 14.dp, horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (info.stato == Registratore.Stato.FERMO) {
-                Surface(onClick = registra, shape = CircleShape, color = Rosso, modifier = Modifier.size(72.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painterResource(R.drawable.ic_mic), contentDescription = "Registra",
-                            tint = Color.White, modifier = Modifier.size(34.dp),
-                        )
+                val parti = scelto == MODO_PARTI
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        ChipModo("Normale", !parti) {
+                            scelto = MODO_NORMALE
+                            Prefs.setModo(c, MODO_NORMALE)
+                        }
+                    }
+                    Surface(onClick = registra, shape = CircleShape, color = Rosso, modifier = Modifier.size(72.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painterResource(R.drawable.ic_mic),
+                                contentDescription = if (parti) "Registra a parti" else "Registra",
+                                tint = Color.White, modifier = Modifier.size(34.dp),
+                            )
+                        }
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        ChipModo("A parti", parti) {
+                            scelto = MODO_PARTI
+                            Prefs.setModo(c, MODO_PARTI)
+                        }
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Registra", style = MaterialTheme.typography.labelLarge)
+                Text(if (parti) "Registra a parti" else "Registra", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    if (parti) "Congressi, riunioni: un file per ogni parte" else "Un file solo",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 val pausa = info.stato == Registratore.Stato.PAUSA
+                val parti = modoAttivo == MODO_PARTI
+                // Se hai fatto partire la modalità sbagliata la cambi qui, senza fermarti
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipModo("Normale", !parti) {
+                        scelto = MODO_NORMALE
+                        RecorderService.cambiaModo(c, MODO_NORMALE)
+                    }
+                    ChipModo("A parti", parti) {
+                        scelto = MODO_PARTI
+                        RecorderService.cambiaModo(c, MODO_PARTI)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (parti || tagli > 0) {
+                    Text("Parte ${info.parte}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                }
                 Text(tempo(info.ms), style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
                 Spacer(Modifier.height(6.dp))
                 if (pausa) {
@@ -468,11 +591,23 @@ fun BarraRegistrazione(info: Registratore.Info, registra: () -> Unit) {
                         trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     )
                 }
+                info.spazioMin?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Spazio per ancora circa $it min",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = {
-                        RecorderService.comando(c, if (pausa) RecorderService.RIPRENDI else RecorderService.PAUSA)
-                    }) {
+                val stretto = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            RecorderService.comando(c, if (pausa) RecorderService.RIPRENDI else RecorderService.PAUSA)
+                        },
+                        contentPadding = stretto,
+                    ) {
                         Icon(
                             painterResource(if (pausa) R.drawable.ic_mic else R.drawable.ic_pause),
                             contentDescription = null, modifier = Modifier.size(20.dp),
@@ -480,16 +615,42 @@ fun BarraRegistrazione(info: Registratore.Info, registra: () -> Unit) {
                         Spacer(Modifier.width(6.dp))
                         Text(if (pausa) "Riprendi" else "Pausa")
                     }
+                    if (parti) {
+                        OutlinedButton(
+                            onClick = { RecorderService.comando(c, RecorderService.NUOVA_PARTE) },
+                            contentPadding = stretto,
+                        ) { Text("Nuova parte") }
+                    }
                     Button(
                         onClick = { RecorderService.comando(c, RecorderService.FERMA) },
                         colors = ButtonDefaults.buttonColors(containerColor = Rosso, contentColor = Color.White),
+                        contentPadding = stretto,
                     ) {
                         Icon(painterResource(R.drawable.ic_stop), contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Ferma e salva")
+                        Text(if (parti || tagli > 0) "Fine" else "Ferma e salva")
                     }
                 }
             }
+        }
+    }
+}
+
+/** Quelle da trascrivere aspettano che il telefono vada in carica; si può farle partire subito */
+@Composable
+fun AvvisoCarica(n: Int, adesso: () -> Unit) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                if (n == 1) "1 registrazione aspetta la carica" else "$n registrazioni aspettano la carica",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Le trascrivo quando metti il telefono in carica (opzione nelle Impostazioni).",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = adesso) { Text("Trascrivi adesso") }
         }
     }
 }
@@ -503,6 +664,8 @@ fun Voce(
     selezionata: Boolean,
     haTesto: Boolean,
     statoTesto: String?,
+    attesaCarica: Boolean,
+    occupata: Boolean,
     errore: String?,
     modelloPronto: Boolean,
     tocca: () -> Unit,
@@ -514,6 +677,7 @@ fun Voce(
     val c = LocalContext.current
     var rinomina by remember { mutableStateOf(false) }
     var elimina by remember { mutableStateOf(false) }
+    var converti by remember { mutableStateOf(false) }
     var uniti by remember { mutableStateOf<List<Unito>>(emptyList()) }
     val colori = if (selezionata) {
         CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
@@ -556,6 +720,7 @@ fun Voce(
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     when {
                         haTesto -> FilledTonalButton(onClick = apriTesto) { Text("Leggi il testo") }
+                        attesaCarica -> OutlinedButton(onClick = trascrivi) { Text("Trascrivi adesso") }
                         statoTesto != null -> {}
                         modelloPronto && errore != null -> {
                             Text(
@@ -575,17 +740,20 @@ fun Voce(
                 Lettore(r)
                 Text(r.cartella, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
-                // Icona sopra e scritta sotto: tre tasti larghi uguali, la scritta non va mai a capo
+                // Icona sopra e scritta sotto: quattro tasti larghi uguali, la scritta non va mai a capo
                 Row(Modifier.fillMaxWidth()) {
                     TastoAzione(rememberVectorPainter(Icons.Filled.Share), "Condividi", Modifier.weight(1f)) {
                         Archivio.condividi(c, r)
                     }
-                    TastoAzione(rememberVectorPainter(Icons.Filled.Edit), "Rinomina", Modifier.weight(1f)) {
+                    TastoAzione(rememberVectorPainter(Icons.Filled.Edit), "Rinomina", Modifier.weight(1f), abilitato = !occupata) {
                         rinomina = true
+                    }
+                    TastoAzione(painterResource(R.drawable.ic_converti), "Converti", Modifier.weight(1f), abilitato = !occupata) {
+                        converti = true
                     }
                     TastoAzione(
                         rememberVectorPainter(Icons.Filled.Delete), "Elimina", Modifier.weight(1f),
-                        colore = MaterialTheme.colorScheme.error,
+                        colore = MaterialTheme.colorScheme.error, abilitato = !occupata,
                     ) { elimina = true }
                 }
             }
@@ -627,6 +795,7 @@ fun Voce(
         )
     }
     ChiediRinominaUniti(uniti) { uniti = it }
+    if (converti) DialogoConverti(r, haTesto) { converti = false }
     if (elimina) {
         val esegui: (Boolean) -> Unit = { ancheTesto ->
             elimina = false
@@ -696,6 +865,163 @@ fun ChiediRinominaUniti(lista: List<Unito>, aggiorna: (List<Unito>) -> Unit) {
             }) { Text("Rinomina") }
         },
         dismissButton = { TextButton(onClick = { aggiorna(lista.drop(1)) }) { Text("No, lascialo") } },
+    )
+}
+
+/** «Converti»: formato nuovo con il peso stimato; si tiene solo il convertito o tutti e due */
+@Composable
+fun DialogoConverti(r: Registrazione, haTesto: Boolean, chiudi: () -> Unit) {
+    val c = LocalContext.current
+    var presetId by remember { mutableStateOf(if (r.formato.equals("ogg", true)) "email" else "whatsapp") }
+    val p = preset(presetId)
+    AlertDialog(
+        onDismissRequest = chiudi,
+        title = { Text("Converti") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "«${r.nome}»: adesso ${r.formato.uppercase()}, ${Formatter.formatShortFileSize(c, r.byte)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Nuovo formato", style = MaterialTheme.typography.titleSmall)
+                PRESET.forEach { q ->
+                    RigaPreset(q, q.id == presetId, "≈ " + Formatter.formatShortFileSize(c, q.pesoStimato(r.durataMs))) {
+                        presetId = q.id
+                    }
+                }
+                if (!haTesto && p.id == "mini") {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Se vuoi il testo, trascrivi prima di convertire: con «Piccolissimo» la trascrizione viene peggio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = {
+                    Conversione.avvia(c, r, p, tieniOriginale = false)
+                    chiudi()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Tieni solo il convertito") }
+                Text(
+                    "L'originale viene eliminato; nome, testo e orari restano.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = {
+                    Conversione.avvia(c, r, p, tieniOriginale = true)
+                    chiudi()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Tieni tutti e due") }
+                Text(
+                    "Una copia nuova accanto all'originale: «${r.nome} (${p.nome})».",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = chiudi) { Text("Annulla") } },
+    )
+}
+
+/** Fine della registrazione a parti: nome delle parti, trascrivere sì o no, unire i testi sì o no */
+@Composable
+fun DialogoFineParti() {
+    val c = LocalContext.current
+    val parti by Sessione.parti.collectAsStateWithLifecycle()
+    val attesa by Sessione.inSalvataggio.collectAsStateWithLifecycle()
+    val nonSalvate by Sessione.nonSalvate.collectAsStateWithLifecycle()
+    val elenco by Libreria.elenco.collectAsStateWithLifecycle()
+    val testi by Trascrizioni.testi.collectAsStateWithLifecycle()
+    val modelloPronto = remember { Modello.pronto(c) }
+    val soloCarica = remember { Prefs.soloInCarica(c) }
+    var nome by rememberSaveable { mutableStateOf(Sessione.nomeBase()) }
+    var trascrivi by rememberSaveable { mutableStateOf(Prefs.trascriviDopo(c)) }
+    var unisci by rememberSaveable { mutableStateOf(true) }
+    var adesso by rememberSaveable { mutableStateOf(false) }
+    val durata = parti.sumOf { id -> elenco.firstOrNull { it.id == id }?.durataMs ?: 0L }
+    val senzaTesto = parti.count { it !in testi }
+    val trascrivo = trascrivi && modelloPronto && senzaTesto > 0
+    val possoUnire = parti.size >= 2 && (senzaTesto == 0 || trascrivo)
+
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        title = { Text("Fine della registrazione a parti") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "${parti.size} part${if (parti.size == 1) "e" else "i"} · durata ${tempo(durata)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (attesa > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Sto salvando ancora $attesa part${if (attesa == 1) "e" else "i"}…", style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (nonSalvate > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "$nonSalvate part${if (nonSalvate == 1) "e non salvata" else "i non salvate"} (spazio finito?). " +
+                            "L'audio è al sicuro nell'app: libera spazio e riprova.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = { Sessione.riprova(c) }) { Text("Riprova") }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = nome, onValueChange = { nome = it },
+                    label = { Text("Nome") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Le parti si chiameranno «${nome.trim()} – parte 1», «… – parte 2»…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (senzaTesto > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    if (modelloPronto) {
+                        RigaInterruttore(
+                            "Trascrivi le parti",
+                            if (senzaTesto == parti.size) "Tutte in testo, una dopo l'altra" else "$senzaTesto ancora senza testo",
+                            trascrivi,
+                        ) { trascrivi = it }
+                        if (trascrivi && soloCarica) {
+                            Row(Modifier.fillMaxWidth().selectable(selected = !adesso) { adesso = false }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = !adesso, onClick = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Quando è in carica")
+                            }
+                            Row(Modifier.fillMaxWidth().selectable(selected = adesso) { adesso = true }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = adesso, onClick = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Adesso")
+                            }
+                        }
+                    } else {
+                        Text(
+                            "Per avere il testo scarica prima il modello (Impostazioni › Trascrizione).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (parti.size >= 2) {
+                    RigaInterruttore(
+                        "Unisci i testi in uno solo",
+                        if (possoUnire) "Un testo con tutte le parti in ordine, con questo nome (scheda «Testi»)"
+                        else "Serve il testo delle parti: accendi «Trascrivi le parti»",
+                        unisci && possoUnire,
+                        abilitato = possoUnire,
+                    ) { unisci = it }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = attesa == 0, onClick = {
+                Sessione.concludi(c, nome, trascrivo, adesso, unisci && possoUnire)
+            }) { Text("Fatto") }
+        },
     )
 }
 
@@ -1027,10 +1353,13 @@ fun Impostazioni(indietro: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             OutlinedButton(onClick = { apriImpostazioniApp(c) }) { Text("Apri le impostazioni dell'app") }
 
+            SezioneAggiornamenti()
+
             Titolo("Informazioni")
             Text("Recording Transcription ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Tutto resta sul telefono, niente account. Internet serve solo per scaricare il modello di trascrizione. " +
+                "Tutto resta sul telefono, niente account. Internet serve solo per scaricare il modello di trascrizione " +
+                    "e gli aggiornamenti. " +
                     "MP3 creato con LAME (licenza LGPL); trascrizione con sherpa-onnx (Apache 2.0) e Parakeet di NVIDIA (CC-BY-4.0).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

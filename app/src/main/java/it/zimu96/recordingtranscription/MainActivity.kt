@@ -19,6 +19,8 @@ class MainActivity : ComponentActivity() {
         Libreria.carica(this)
         Trascrizioni.carica(this)
         Unioni.carica(this)
+        Sessione.carica(this)
+        Carica.ascolta(this)
         gestisci(intent)
         setContent { Tema { App() } }
     }
@@ -31,6 +33,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Registratore.controllaRecupero(this)
+        Carica.controlla(this)
         Modello.aggiorna(this)
         // Trascrizioni rimaste in coda (app chiusa, o Android non aveva permesso di partire)
         Lavoratore.avvia(this)

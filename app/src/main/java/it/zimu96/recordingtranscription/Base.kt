@@ -1,10 +1,13 @@
 package it.zimu96.recordingtranscription
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -140,7 +143,14 @@ object InCorso {
 object Registratore {
     enum class Stato { FERMO, REGISTRA, PAUSA }
 
-    data class Info(val stato: Stato = Stato.FERMO, val ms: Long = 0L, val livello: Float = 0f)
+    /** [ms] = durata della parte in corso; [spazioMin] = minuti che ci stanno ancora (solo se pochi) */
+    data class Info(
+        val stato: Stato = Stato.FERMO,
+        val ms: Long = 0L,
+        val livello: Float = 0f,
+        val parte: Int = 1,
+        val spazioMin: Long? = null,
+    )
 
     val info = MutableStateFlow(Info())
 
@@ -156,6 +166,8 @@ object Registratore {
     /** Se c'è una registrazione rimasta a metà (app chiusa da Android), la propone per il salvataggio. */
     fun controllaRecupero(c: Context) {
         if (RecorderService.attivo || daSalvare.value != null || Salvataggio.avanzamento.value.inCorso) return
+        Sessione.carica(c)
+        if (Sessione.recupera(c)) return
         val wav = InCorso.wav(c)
         if (!wav.exists()) return
         Wav.sistema(wav)
@@ -188,6 +200,76 @@ object Prefs {
     /** Trascrivere mentre si registra (consuma più batteria): spento di partenza */
     fun dalVivo(c: Context): Boolean = sp(c).getBoolean("dalVivo", false)
     fun setDalVivo(c: Context, v: Boolean) = sp(c).edit().putBoolean("dalVivo", v).apply()
+
+    /** Modalità usata l'ultima volta: [MODO_NORMALE] (un file) o [MODO_PARTI] (congressi, riunioni) */
+    fun modo(c: Context): String = sp(c).getString("modo", null) ?: MODO_NORMALE
+    fun setModo(c: Context, v: String) = sp(c).edit().putString("modo", v).apply()
+
+    /** Trascrivere solo col telefono in carica (spento di partenza); «Trascrivi adesso» parte comunque */
+    fun soloInCarica(c: Context): Boolean = sp(c).getBoolean("soloInCarica", false)
+    fun setSoloInCarica(c: Context, v: Boolean) = sp(c).edit().putBoolean("soloInCarica", v).apply()
+}
+
+const val MODO_NORMALE = "normale"
+const val MODO_PARTI = "parti"
+
+/**
+ * Spazio sul telefono. Mentre registri l'audio va in un WAV (96 kB al secondo) che al salvataggio
+ * diventa il file nel formato scelto: serve spazio per tutti e due.
+ */
+object Spazio {
+    private const val MARGINE = 40L * 1024 * 1024
+
+    fun libero(c: Context): Long = runCatching { c.filesDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+
+    /** Spazio che resta dopo aver salvato i [msGiaRegistrati] della registrazione in corso */
+    private fun resto(c: Context, msGiaRegistrati: Long): Long =
+        libero(c) - preset(Prefs.presetId(c)).pesoStimato(msGiaRegistrati) - MARGINE
+
+    /** Minuti di registrazione che ci stanno ancora */
+    fun minuti(c: Context, msGiaRegistrati: Long = 0): Long {
+        val alSecondo = Wav.SAMPLE_RATE * 2L + preset(Prefs.presetId(c)).pesoStimato(1000)
+        return (resto(c, msGiaRegistrati) / alSecondo / 60).coerceAtLeast(0)
+    }
+
+    /** true = bisogna fermarsi, altrimenti non ci sarebbe più posto per salvare */
+    fun finito(c: Context, msGiaRegistrati: Long): Boolean = resto(c, msGiaRegistrati) <= 0
+}
+
+/** Telefono attaccato al caricatore (per «Trascrivi solo quando è in carica») */
+object Carica {
+    val inCarica = MutableStateFlow(false)
+    private var ascolta = false
+
+    fun controlla(c: Context): Boolean {
+        val i = runCatching {
+            ContextCompat.registerReceiver(
+                c.applicationContext, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }.getOrNull()
+        val v = (i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        inCarica.value = v
+        return v
+    }
+
+    /** Finché l'app è viva: attaccando il caricatore partono le trascrizioni che aspettavano */
+    @Synchronized
+    fun ascolta(c: Context) {
+        if (ascolta) return
+        ascolta = true
+        val app = c.applicationContext
+        controlla(app)
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, i: Intent) {
+                inCarica.value = i.action == Intent.ACTION_POWER_CONNECTED
+                if (inCarica.value) Lavoratore.avvia(app)
+            }
+        }, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
 }
 
 fun tempo(ms: Long): String {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Tenendo premuta l'icona: «Registra» parte subito, senza aprire l'app -->
+<!-- Tenendo premuta l'icona: le due modalità partono subito, senza aprire l'app -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="registra"
@@ -9,6 +9,17 @@
         android:shortcutLongLabel="@string/scorciatoia_registra_lunga">
         <intent
             android:action="it.zimu96.recordingtranscription.REGISTRA"
+            android:targetPackage="it.zimu96.recordingtranscription"
+            android:targetClass="it.zimu96.recordingtranscription.AvviaActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="registra_parti"
+        android:enabled="true"
+        android:icon="@drawable/ic_scorciatoia_parti"
+        android:shortcutShortLabel="@string/scorciatoia_parti"
+        android:shortcutLongLabel="@string/scorciatoia_parti_lunga">
+        <intent
+            android:action="it.zimu96.recordingtranscription.REGISTRA_PARTI"
             android:targetPackage="it.zimu96.recordingtranscription"
             android:targetClass="it.zimu96.recordingtranscription.AvviaActivity" />
     </shortcut>
