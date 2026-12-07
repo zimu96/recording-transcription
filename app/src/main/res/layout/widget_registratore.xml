@@ -24,7 +24,7 @@
             android:layout_weight="1"
             android:adjustViewBounds="true"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_widget_testi"
+            android:src="@drawable/ic_scorciatoia_testi"
             android:contentDescription="Testi" />
         <TextView
             android:layout_width="wrap_content"
