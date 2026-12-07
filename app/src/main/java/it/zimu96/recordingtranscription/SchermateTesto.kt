@@ -89,7 +89,7 @@ import kotlinx.coroutines.withContext
  * Se l'audio c'è ancora, toccando l'ora parte l'ascolto da lì ([ascolta] riceve il punto in ms).
  */
 @Composable
-private fun Paragrafi(data: Long, ancore: String, seg: List<Segmento>, ascolta: ((Long) -> Unit)?, formato: FormatoTesto = Formato.corrente) {
+private fun Paragrafi(data: Long, ancore: String, seg: List<Segmento>, ascolta: ((Long) -> Unit)?, formato: FormatoTesto = FormatoPredefinito.corrente) {
     val par = remember(seg) { paragrafi(seg) }
     if (formato == FormatoTesto.CONTINUO) {
         // Tutto in un colpo solo, senza suddivisioni
@@ -302,7 +302,7 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
     }
     val vuoto = seg.isNullOrEmpty()
     var rifai by remember { mutableStateOf(false) }
-    var formato by remember(id) { mutableStateOf(Prefs.formatoDi(c, id) ?: Formato.corrente) }
+    var formato by remember(id) { mutableStateOf(Prefs.formatoDi(c, id) ?: FormatoPredefinito.corrente) }
     var sceltaFormato by remember { mutableStateOf(false) }
     var formatoRifai by remember { mutableStateOf(Prefs.formatoTesto(c)) }
 
@@ -418,7 +418,7 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
     val attesa = remember(u, coda, lavoro, testi) { if (u.pronto) 0 else u.parti.count { Unioni.inAttesa(it) } }
     val elenco by Libreria.elenco.collectAsStateWithLifecycle()
     val ascolto = rememberAscolto()
-    var formato by remember(id) { mutableStateOf(Prefs.formatoDi(c, id) ?: Formato.corrente) }
+    var formato by remember(id) { mutableStateOf(Prefs.formatoDi(c, id) ?: FormatoPredefinito.corrente) }
     var sceltaFormato by remember { mutableStateOf(false) }
 
     Scaffold(

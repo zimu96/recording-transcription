@@ -200,7 +200,7 @@ object Unioni {
 }
 
 /** Testo del testo unito per Copia / Condividi / .txt */
-fun testoUnito(u: Unito, parti: List<Parte>, f: FormatoTesto = Formato.corrente): String = buildString {
+fun testoUnito(u: Unito, parti: List<Parte>, f: FormatoTesto = FormatoPredefinito.corrente): String = buildString {
     appendLine(u.nome)
     appendLine("Testo unito di ${parti.size} registrazioni")
     for (p in parti) {

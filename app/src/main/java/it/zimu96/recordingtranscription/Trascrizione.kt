@@ -751,7 +751,7 @@ fun paragrafi(seg: List<Segmento>): List<Paragrafo> {
 }
 
 /** Testo per Copia / Condividi / .txt, nel formato scelto (predefinito o quello di questo testo) */
-fun testoSemplice(i: InfoTesto, seg: List<Segmento>, f: FormatoTesto = Formato.corrente): String = buildString {
+fun testoSemplice(i: InfoTesto, seg: List<Segmento>, f: FormatoTesto = FormatoPredefinito.corrente): String = buildString {
     appendLine(i.nome)
     appendLine("${dataBreve(i.data)} · durata ${tempo(i.durataMs)}")
     aggiungiParagrafi(this, i.data, i.ancore, seg, f)
@@ -769,7 +769,7 @@ fun etichetta(f: FormatoTesto, data: Long, ancore: String, inizioMs: Long): Stri
     }
 }
 
-fun aggiungiParagrafi(sb: StringBuilder, data: Long, ancore: String, seg: List<Segmento>, f: FormatoTesto = Formato.corrente) {
+fun aggiungiParagrafi(sb: StringBuilder, data: Long, ancore: String, seg: List<Segmento>, f: FormatoTesto = FormatoPredefinito.corrente) {
     if (f == FormatoTesto.CONTINUO) {
         // Tutto in un colpo solo: nessuna suddivisione
         sb.appendLine()

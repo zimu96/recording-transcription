@@ -213,7 +213,7 @@ object Prefs {
     fun formatoTesto(c: Context): FormatoTesto = FormatoTesto.da(sp(c).getString("formatoTesto", null)) ?: FormatoTesto.ORA_MINUTO
     fun setFormatoTesto(c: Context, f: FormatoTesto) {
         sp(c).edit().putString("formatoTesto", f.chiave).apply()
-        Formato.corrente = f
+        FormatoPredefinito.corrente = f
     }
 
     /** Chiedere il formato del testo ogni volta che si trascrive */
@@ -262,7 +262,7 @@ enum class Raggruppa(val chiave: String, val titolo: String) {
 }
 
 /** Formato predefinito corrente, letto all'avvio e aggiornato dalle Impostazioni */
-object Formato {
+object FormatoPredefinito {
     @Volatile var corrente: FormatoTesto = FormatoTesto.ORA_MINUTO
 }
 

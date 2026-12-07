@@ -1056,7 +1056,7 @@ fun DialogoFineParti() {
                         if (trascrivi && Prefs.chiediFormato(c)) {
                             Spacer(Modifier.height(6.dp))
                             Text("Formato del testo", style = MaterialTheme.typography.titleSmall)
-                            SceltaFormato(FormatoTesto.da(formato) ?: Formato.corrente) { formato = it.chiave }
+                            SceltaFormato(FormatoTesto.da(formato) ?: FormatoPredefinito.corrente) { formato = it.chiave }
                         }
                         if (trascrivi && soloCarica) {
                             Row(Modifier.fillMaxWidth().selectable(selected = !adesso) { adesso = false }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1318,7 +1318,7 @@ fun DialogoSalva(wav: File) {
                     if (Prefs.chiediFormato(c) && (testoDalVivo || (modelloPronto && trascrivi))) {
                         Spacer(Modifier.height(6.dp))
                         Text("Formato del testo", style = MaterialTheme.typography.titleSmall)
-                        SceltaFormato(FormatoTesto.da(formato) ?: Formato.corrente) { formato = it.chiave }
+                        SceltaFormato(FormatoTesto.da(formato) ?: FormatoPredefinito.corrente) { formato = it.chiave }
                     }
                 }
             }

@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Formato.corrente = Prefs.formatoTesto(this)
+        FormatoPredefinito.corrente = Prefs.formatoTesto(this)
         Libreria.carica(this)
         Trascrizioni.carica(this)
         Unioni.carica(this)
