@@ -26,7 +26,7 @@
     <shortcut
         android:shortcutId="testi"
         android:enabled="true"
-        android:icon="@drawable/ic_widget_testi"
+        android:icon="@drawable/ic_scorciatoia_testi"
         android:shortcutShortLabel="@string/scorciatoia_testi"
         android:shortcutLongLabel="@string/scorciatoia_testi_lunga">
         <intent
