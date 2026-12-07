@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,13 +89,21 @@ import kotlinx.coroutines.withContext
  * Se l'audio c'è ancora, toccando l'ora parte l'ascolto da lì ([ascolta] riceve il punto in ms).
  */
 @Composable
-private fun Paragrafi(data: Long, ancore: String, seg: List<Segmento>, ascolta: ((Long) -> Unit)?) {
+private fun Paragrafi(data: Long, ancore: String, seg: List<Segmento>, ascolta: ((Long) -> Unit)?, formato: FormatoTesto = Formato.corrente) {
     val par = remember(seg) { paragrafi(seg) }
+    if (formato == FormatoTesto.CONTINUO) {
+        // Tutto in un colpo solo, senza suddivisioni
+        SelectionContainer {
+            Text(par.joinToString(" ") { it.testo }, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 10.dp))
+        }
+        return
+    }
     SelectionContainer {
         Column {
             par.forEach { p ->
                 Spacer(Modifier.height(10.dp))
-                DisableSelection {
+                val e = etichetta(formato, data, ancore, p.inizioMs)
+                if (e != null) DisableSelection {
                     val riga = Modifier.clip(RoundedCornerShape(6.dp))
                     Row(
                         if (ascolta != null) riga.clickable { ascolta(p.inizioMs) }.padding(vertical = 2.dp, horizontal = 2.dp)
@@ -109,14 +118,9 @@ private fun Paragrafi(data: Long, ancore: String, seg: List<Segmento>, ascolta: 
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
-                            orario(oraVera(data, ancore, p.inizioMs)),
+                            e,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            "  ·  minuto ${tempo(p.inizioMs)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -298,6 +302,9 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
     }
     val vuoto = seg.isNullOrEmpty()
     var rifai by remember { mutableStateOf(false) }
+    var formato by remember(id) { mutableStateOf(Prefs.formatoDi(c, id) ?: Formato.corrente) }
+    var sceltaFormato by remember { mutableStateOf(false) }
+    var formatoRifai by remember { mutableStateOf(Prefs.formatoTesto(c)) }
 
     Scaffold(
         topBar = {
@@ -313,7 +320,7 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
         bottomBar = {
             Column {
                 if (ascolto.uri != null) BarraAscolto(ascolto)
-                BarraTesto(info.nome, !vuoto) { testoSemplice(info, seg ?: emptyList()) }
+                BarraTesto(info.nome, !vuoto) { testoSemplice(info, seg ?: emptyList(), formato) }
             }
         },
     ) { pad ->
@@ -334,7 +341,7 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
                     modifier = Modifier.padding(top = 10.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                else -> Paragrafi(info.data, info.ancore, s, r?.let { rr -> { ms: Long -> ascolto.da(rr.uri, ms, rr.nome) } })
+                else -> Paragrafi(info.data, info.ancore, s, r?.let { rr -> { ms: Long -> ascolto.da(rr.uri, ms, rr.nome) } }, formato)
             }
             Spacer(Modifier.height(20.dp))
             Text(
@@ -344,6 +351,7 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            TextButton(onClick = { sceltaFormato = true }) { Text("Formato del testo: ${formato.titolo}") }
             if (r != null && modello is Modello.Stato.Pronto) {
                 TextButton(onClick = { rifai = true }) { Text("Trascrivi di nuovo") }
             }
@@ -351,14 +359,35 @@ fun SchermataTesto(id: String, indietro: () -> Unit) {
         }
     }
 
+    if (sceltaFormato) {
+        DialogoFormato("Formato del testo", formato, "Applica", { sceltaFormato = false }) {
+            formato = it
+            Prefs.setFormatoDi(c, id, it)
+            sceltaFormato = false
+        }
+    }
+
     if (rifai) {
         AlertDialog(
             onDismissRequest = { rifai = false },
             title = { Text("Trascrivere di nuovo?") },
-            text = { Text("Il testo attuale viene sostituito da una nuova trascrizione.") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Il testo attuale viene sostituito da una nuova trascrizione.")
+                    if (Prefs.chiediFormato(c)) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Come lo vuoi scritto?", style = MaterialTheme.typography.titleSmall)
+                        SceltaFormato(formatoRifai) { formatoRifai = it }
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     rifai = false
+                    if (Prefs.chiediFormato(c)) {
+                        Prefs.setFormatoDi(c, id, formatoRifai)
+                        formato = formatoRifai
+                    }
                     Trascrizioni.elimina(c, id)
                     Trascrizioni.accoda(c, id)
                     indietro()
@@ -389,6 +418,8 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
     val attesa = remember(u, coda, lavoro, testi) { if (u.pronto) 0 else u.parti.count { Unioni.inAttesa(it) } }
     val elenco by Libreria.elenco.collectAsStateWithLifecycle()
     val ascolto = rememberAscolto()
+    var formato by remember(id) { mutableStateOf(Prefs.formatoDi(c, id) ?: Formato.corrente) }
+    var sceltaFormato by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -405,7 +436,7 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
             Column {
                 if (ascolto.uri != null) BarraAscolto(ascolto)
                 BarraTesto(u.nome, parti?.any { !it.segmenti.isNullOrEmpty() } == true) {
-                    testoUnito(u, parti ?: emptyList())
+                    testoUnito(u, parti ?: emptyList(), formato)
                 }
             }
         },
@@ -419,6 +450,14 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            TextButton(onClick = { sceltaFormato = true }) { Text("Formato del testo: ${formato.titolo}") }
+            if (sceltaFormato) {
+                DialogoFormato("Formato del testo", formato, "Applica", { sceltaFormato = false }) {
+                    formato = it
+                    Prefs.setFormatoDi(c, id, it)
+                    sceltaFormato = false
+                }
+            }
             if (attesa > 0) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -450,7 +489,7 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
                     else -> {
                         // Il minuto è quello dentro l'audio di questa parte
                         val audio = elenco.firstOrNull { it.id == p.id }
-                        Paragrafi(p.data, p.ancore, seg, audio?.let { a -> { ms: Long -> ascolto.da(a.uri, ms, a.nome) } })
+                        Paragrafi(p.data, p.ancore, seg, audio?.let { a -> { ms: Long -> ascolto.da(a.uri, ms, a.nome) } }, formato)
                     }
                 }
             }
@@ -462,6 +501,7 @@ fun SchermataUnito(id: String, indietro: () -> Unit) {
 /** Scheda «Testi»: prima i testi uniti, poi i testi delle singole registrazioni (anche senza audio) */
 @Composable
 fun ListaTesti(pad: PaddingValues, apriTesto: (String) -> Unit, apriUnito: (String) -> Unit) {
+    val c = LocalContext.current
     val testi by Trascrizioni.testi.collectAsStateWithLifecycle()
     val unioni by Unioni.elenco.collectAsStateWithLifecycle()
     val elenco by Libreria.elenco.collectAsStateWithLifecycle()
@@ -469,6 +509,12 @@ fun ListaTesti(pad: PaddingValues, apriTesto: (String) -> Unit, apriUnito: (Stri
     val coda by Trascrizioni.coda.collectAsStateWithLifecycle()
     val lavoro by Trascrizioni.lavoro.collectAsStateWithLifecycle()
     val singoli = remember(testi) { testi.values.sortedByDescending { it.data } }
+    val raggruppa = remember { Prefs.raggruppa(c) }
+    val separa = remember { Prefs.separaParti(c) }
+    val righe = remember(singoli, raggruppa, separa) {
+        costruisciRighe(singoli.map { Elemento(it, it.id, it.nome, it.data) }, raggruppa, separa, "Testi delle registrazioni")
+    }
+    var gruppiAperti by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val attese = remember(unioni, coda, lavoro, testi) {
         unioni.associate { u -> u.id to if (u.pronto) 0 else u.parti.count { Unioni.inAttesa(it) } }
     }
@@ -495,9 +541,25 @@ fun ListaTesti(pad: PaddingValues, apriTesto: (String) -> Unit, apriUnito: (Stri
             }
         }
         if (singoli.isNotEmpty()) {
-            item { Sezione("Testi delle registrazioni") }
-            items(singoli, key = { "t-" + it.id }) { i ->
-                CardTesto(i, elenco.firstOrNull { it.id == i.id }) { apriTesto(i.id) }
+            if (righe.firstOrNull() !is Riga.Sezione) item { Sezione("Testi delle registrazioni") }
+            items(righe, key = { "r-" + it.chiave }) { riga ->
+                when (riga) {
+                    is Riga.Titolo -> TitoloData(riga)
+                    is Riga.Sezione -> TitoloSezione(riga)
+                    is Riga.Singola -> riga.x.oggetto.let { i -> CardTesto(i, elenco.firstOrNull { it.id == i.id }) { apriTesto(i.id) } }
+                    is Riga.Gruppo -> {
+                        val aperto = riga.base in gruppiAperti
+                        CardGruppo(
+                            g = riga,
+                            riepilogo = "${riga.parti.size} parti · durata ${tempo(riga.parti.sumOf { it.oggetto.durataMs })} · " +
+                                dataBreve(riga.data),
+                            aperto = aperto,
+                            tocca = { gruppiAperti = if (aperto) gruppiAperti - riga.base else gruppiAperti + riga.base },
+                            azioni = {},
+                            parte = { i -> CardTesto(i, elenco.firstOrNull { it.id == i.id }) { apriTesto(i.id) } },
+                        )
+                    }
+                }
             }
         }
     }

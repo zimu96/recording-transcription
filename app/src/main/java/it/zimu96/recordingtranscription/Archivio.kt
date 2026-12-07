@@ -319,7 +319,7 @@ object Salvataggio {
         }
     }
 
-    fun salva(c: Context, wav: File, nome: String, p: Preset, cartella: String?, trascrivi: Boolean) {
+    fun salva(c: Context, wav: File, nome: String, p: Preset, cartella: String?, trascrivi: Boolean, formato: FormatoTesto? = null) {
         if (avanzamento.value.inCorso) return
         val app = c.applicationContext
         avanzamento.value = Avanzamento(inCorso = true)
@@ -333,6 +333,8 @@ object Salvataggio {
                         avanzamento.value = Avanzamento(true, f)
                     }
                 }
+                // Il formato scelto per questo testo (se l'app lo ha chiesto)
+                formato?.let { Prefs.setFormatoDi(app, nuova.id, it) }
                 // Trascrizione: quella fatta dal vivo se c'è, altrimenti in coda (dal WAV, qualità piena)
                 DalVivo.attendi()
                 if (!Trascrizioni.adotta(app, InCorso.trascrizione(app), nuova) &&

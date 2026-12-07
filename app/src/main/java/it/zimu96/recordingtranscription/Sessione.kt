@@ -200,7 +200,8 @@ object Sessione {
     }
 
     /** La finestra finale: nome delle parti, trascrizione, testo unito */
-    fun concludi(c: Context, nome: String, trascrivi: Boolean, adesso: Boolean, unisci: Boolean) {
+    fun concludi(c: Context, nome: String, trascrivi: Boolean, adesso: Boolean, unisci: Boolean, formato: FormatoTesto? = null,
+                 uniscoAudio: Boolean = false, tieniParti: Boolean = true) {
         val app = c.applicationContext
         val ids = parti.value
         val base = Salvataggio.pulisciNome(nome.trim().ifBlank { nomeBase() })
@@ -213,7 +214,12 @@ object Sessione {
             }
             // Prima in coda, poi il testo unito: così sa che deve aspettarle
             if (trascrivi) ids.filter { it !in Trascrizioni.testi.value }.forEach { Trascrizioni.accoda(app, it, adesso) }
-            if (unisci && ids.size >= 2) Unioni.crea(app, base, ids)
+            if (formato != null) ids.forEach { Prefs.setFormatoDi(app, it, formato) }
+            if (unisci && ids.size >= 2) {
+                val u = Unioni.crea(app, base, ids)
+                if (formato != null) Prefs.setFormatoDi(app, u.id, formato)
+            }
+            if (uniscoAudio && ids.size >= 2) UnioneAudio.avvia(app, base, ids, preset(Prefs.presetId(app)), tieniParti)
             chiudi(app)
             Registratore.messaggio.value = "Salvate ${ids.size} parti: «$base»"
         }.start()

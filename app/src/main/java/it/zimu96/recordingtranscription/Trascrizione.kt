@@ -750,17 +750,36 @@ fun paragrafi(seg: List<Segmento>): List<Paragrafo> {
     return out
 }
 
-/** Testo per Copia / Condividi / .txt: ogni paragrafo con l'ora vera in cui è stato detto e il punto nell'audio */
-fun testoSemplice(i: InfoTesto, seg: List<Segmento>): String = buildString {
+/** Testo per Copia / Condividi / .txt, nel formato scelto (predefinito o quello di questo testo) */
+fun testoSemplice(i: InfoTesto, seg: List<Segmento>, f: FormatoTesto = Formato.corrente): String = buildString {
     appendLine(i.nome)
     appendLine("${dataBreve(i.data)} · durata ${tempo(i.durataMs)}")
-    aggiungiParagrafi(this, i.data, i.ancore, seg)
+    aggiungiParagrafi(this, i.data, i.ancore, seg, f)
 }
 
-fun aggiungiParagrafi(sb: StringBuilder, data: Long, ancore: String, seg: List<Segmento>) {
+/** L'etichetta davanti a un paragrafo nel formato [f], o null se quel formato non ne ha */
+fun etichetta(f: FormatoTesto, data: Long, ancore: String, inizioMs: Long): String? {
+    val ora = oraVera(data, ancore, inizioMs)
+    return when (f) {
+        FormatoTesto.CONTINUO, FormatoTesto.PARAGRAFI -> null
+        FormatoTesto.DATA_ORA -> "${dataBreve(ora)}"
+        FormatoTesto.ORA -> orario(ora)
+        FormatoTesto.MINUTO -> tempo(inizioMs)
+        FormatoTesto.ORA_MINUTO -> "${orario(ora)} · ${tempo(inizioMs)}"
+    }
+}
+
+fun aggiungiParagrafi(sb: StringBuilder, data: Long, ancore: String, seg: List<Segmento>, f: FormatoTesto = Formato.corrente) {
+    if (f == FormatoTesto.CONTINUO) {
+        // Tutto in un colpo solo: nessuna suddivisione
+        sb.appendLine()
+        sb.appendLine(paragrafi(seg).joinToString(" ") { it.testo })
+        return
+    }
     for (p in paragrafi(seg)) {
         sb.appendLine()
-        sb.appendLine("[${orario(oraVera(data, ancore, p.inizioMs))} · ${tempo(p.inizioMs)}] ${p.testo}")
+        val e = etichetta(f, data, ancore, p.inizioMs)
+        sb.appendLine(if (e != null) "[$e] ${p.testo}" else p.testo)
     }
 }
 

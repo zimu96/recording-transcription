@@ -226,6 +226,7 @@ fun Home(
     var soloInCarica by remember { mutableStateOf(Prefs.soloInCarica(c)) }
     var pocoSpazio by remember { mutableStateOf<Long?>(null) }
     var aperta by rememberSaveable { mutableStateOf<String?>(null) }
+    var chiediPer by remember { mutableStateOf<String?>(null) }
     // Registrazioni scelte per unire i testi (si entra tenendo premuta una registrazione)
     var selezione by remember { mutableStateOf(listOf<String>()) }
     var unisci by remember { mutableStateOf(false) }
@@ -273,6 +274,53 @@ fun Home(
             }
         }
         if (servono.isEmpty()) partiSeCeSpazio() else permessi.launch(servono.toTypedArray())
+    }
+
+    val raggruppa = remember { Prefs.raggruppa(c) }
+    val separa = remember { Prefs.separaParti(c) }
+    val righe = remember(elenco, raggruppa, separa) {
+        costruisciRighe(elenco.map { Elemento(it, it.id, it.nome, it.data) }, raggruppa, separa)
+    }
+    var gruppiAperti by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var uniscoGruppo by remember { mutableStateOf<Pair<String, List<Registrazione>>?>(null) }
+    val unioneAudio by UnioneAudio.inCorso.collectAsStateWithLifecycle()
+
+    val voceDi: @Composable (Registrazione) -> Unit = { r ->
+        val lv = lavoro
+        val conv = conversioni[r.id]
+        val statoTesto = when {
+            conv != null -> "Converto… ${(conv * 100).toInt()}%"
+            lv != null && lv.id == r.id -> "Trascrivo… ${(lv.progresso * 100).toInt()}%"
+            r.id in attesaCarica -> "In attesa della carica per la trascrizione"
+            r.id in coda -> "In coda per la trascrizione"
+            else -> null
+        }
+        val selezionando = selezione.isNotEmpty()
+        Voce(
+            r = r,
+            aperta = aperta == r.id && !selezionando,
+            selezionando = selezionando,
+            selezionata = r.id in selezione,
+            haTesto = r.id in testi,
+            statoTesto = statoTesto,
+            attesaCarica = r.id in attesaCarica,
+            occupata = conv != null || (lv != null && lv.id == r.id),
+            errore = errori[r.id],
+            modelloPronto = modello is Modello.Stato.Pronto,
+            tocca = {
+                if (selezionando) {
+                    selezione = if (r.id in selezione) selezione - r.id else selezione + r.id
+                } else {
+                    aperta = if (aperta == r.id) null else r.id
+                }
+            },
+            tieniPremuto = { if (r.id !in selezione) selezione = selezione + r.id },
+            apriTesto = { apriTesto(r.id) },
+            // Premuto apposta: parte subito anche se il telefono non è in carica
+            trascrivi = { if (Prefs.chiediFormato(c)) chiediPer = r.id else Trascrizioni.accoda(c, r.id, adesso = true) },
+            apriImpostazioni = apriImpostazioni,
+        )
+    
     }
 
     Scaffold(
@@ -357,41 +405,38 @@ fun Home(
                     )
                 }
             }
-            items(elenco, key = { it.id }) { r ->
-                val lv = lavoro
-                val conv = conversioni[r.id]
-                val statoTesto = when {
-                    conv != null -> "Converto… ${(conv * 100).toInt()}%"
-                    lv != null && lv.id == r.id -> "Trascrivo… ${(lv.progresso * 100).toInt()}%"
-                    r.id in attesaCarica -> "In attesa della carica per la trascrizione"
-                    r.id in coda -> "In coda per la trascrizione"
-                    else -> null
+            items(righe, key = { it.chiave }) { riga ->
+                when (riga) {
+                    is Riga.Titolo -> TitoloData(riga)
+                    is Riga.Sezione -> TitoloSezione(riga)
+                    is Riga.Singola -> voceDi(riga.x.oggetto)
+                    is Riga.Gruppo -> {
+                        val aperto = riga.base in gruppiAperti
+                        val unendo = unioneAudio[riga.base]
+                        CardGruppo(
+                            g = riga,
+                            riepilogo = "${riga.parti.size} parti · durata ${tempo(riga.parti.sumOf { it.oggetto.durataMs })} · " +
+                                dataBreve(riga.data),
+                            aperto = aperto,
+                            tocca = { gruppiAperti = if (aperto) gruppiAperti - riga.base else gruppiAperti + riga.base },
+                            azioni = {
+                                if (unendo != null) {
+                                    Text(
+                                        "Unisco l'audio… ${(unendo * 100).toInt()}%",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(start = 6.dp),
+                                    )
+                                } else {
+                                    TextButton(onClick = { uniscoGruppo = riga.base to riga.parti.map { it.oggetto } }) {
+                                        Text("Unisci l'audio in un file solo")
+                                    }
+                                }
+                            },
+                            parte = { voceDi(it) },
+                        )
+                    }
                 }
-                val selezionando = selezione.isNotEmpty()
-                Voce(
-                    r = r,
-                    aperta = aperta == r.id && !selezionando,
-                    selezionando = selezionando,
-                    selezionata = r.id in selezione,
-                    haTesto = r.id in testi,
-                    statoTesto = statoTesto,
-                    attesaCarica = r.id in attesaCarica,
-                    occupata = conv != null || (lv != null && lv.id == r.id),
-                    errore = errori[r.id],
-                    modelloPronto = modello is Modello.Stato.Pronto,
-                    tocca = {
-                        if (selezionando) {
-                            selezione = if (r.id in selezione) selezione - r.id else selezione + r.id
-                        } else {
-                            aperta = if (aperta == r.id) null else r.id
-                        }
-                    },
-                    tieniPremuto = { if (r.id !in selezione) selezione = selezione + r.id },
-                    apriTesto = { apriTesto(r.id) },
-                    // Premuto apposta: parte subito anche se il telefono non è in carica
-                    trascrivi = { Trascrizioni.accoda(c, r.id, adesso = true) },
-                    apriImpostazioni = apriImpostazioni,
-                )
             }
         }
     }
@@ -414,6 +459,18 @@ fun Home(
             },
             dismissButton = { TextButton(onClick = { pocoSpazio = null }) { Text("Annulla") } },
         )
+    }
+
+    uniscoGruppo?.let { (base, parti) ->
+        DialogoUnisciAudio(base, parti) { uniscoGruppo = null }
+    }
+
+    chiediPer?.let { rid ->
+        DialogoFormato("Come vuoi il testo?", Prefs.formatoTesto(c), "Trascrivi", { chiediPer = null }) { f ->
+            Prefs.setFormatoDi(c, rid, f)
+            Trascrizioni.accoda(c, rid, adesso = true)
+            chiediPer = null
+        }
     }
 
     if (unisci) {
@@ -944,7 +1001,10 @@ fun DialogoFineParti() {
     val soloCarica = remember { Prefs.soloInCarica(c) }
     var nome by rememberSaveable { mutableStateOf(Sessione.nomeBase()) }
     var trascrivi by rememberSaveable { mutableStateOf(Prefs.trascriviDopo(c)) }
+    var formato by rememberSaveable { mutableStateOf(Prefs.formatoTesto(c).chiave) }
     var unisci by rememberSaveable { mutableStateOf(true) }
+    var uniscoAudio by rememberSaveable { mutableStateOf(false) }
+    var tieniParti by rememberSaveable { mutableStateOf(true) }
     var adesso by rememberSaveable { mutableStateOf(false) }
     val durata = parti.sumOf { id -> elenco.firstOrNull { it.id == id }?.durataMs ?: 0L }
     val senzaTesto = parti.count { it !in testi }
@@ -993,6 +1053,11 @@ fun DialogoFineParti() {
                             if (senzaTesto == parti.size) "Tutte in testo, una dopo l'altra" else "$senzaTesto ancora senza testo",
                             trascrivi,
                         ) { trascrivi = it }
+                        if (trascrivi && Prefs.chiediFormato(c)) {
+                            Spacer(Modifier.height(6.dp))
+                            Text("Formato del testo", style = MaterialTheme.typography.titleSmall)
+                            SceltaFormato(FormatoTesto.da(formato) ?: Formato.corrente) { formato = it.chiave }
+                        }
                         if (trascrivi && soloCarica) {
                             Row(Modifier.fillMaxWidth().selectable(selected = !adesso) { adesso = false }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = !adesso, onClick = null)
@@ -1021,12 +1086,25 @@ fun DialogoFineParti() {
                         unisci && possoUnire,
                         abilitato = possoUnire,
                     ) { unisci = it }
+                    RigaInterruttore(
+                        "Unisci l'audio in un file solo",
+                        "Un solo file audio con tutte le parti in ordine, nel formato predefinito (Impostazioni). Le parti si possono tenere o togliere.",
+                        uniscoAudio,
+                    ) { uniscoAudio = it }
+                    if (uniscoAudio) {
+                        RigaInterruttore(
+                            "Tieni anche le parti",
+                            if (tieniParti) "Le parti restano com'erano." else "Le parti separate vengono eliminate (i testi restano).",
+                            tieniParti,
+                        ) { tieniParti = it }
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton(enabled = attesa == 0, onClick = {
-                Sessione.concludi(c, nome, trascrivo, adesso, unisci && possoUnire)
+                val f = if (Prefs.chiediFormato(c)) FormatoTesto.da(formato) else null
+                Sessione.concludi(c, nome, trascrivo, adesso, unisci && possoUnire, f, uniscoAudio && parti.size >= 2, tieniParti)
             }) { Text("Fatto") }
         },
     )
@@ -1168,6 +1246,7 @@ fun DialogoSalva(wav: File) {
     var presetId by rememberSaveable { mutableStateOf(Prefs.presetId(c)) }
     var cartella by rememberSaveable { mutableStateOf(Prefs.cartella(c)) }
     var trascrivi by rememberSaveable { mutableStateOf(Prefs.trascriviDopo(c)) }
+    var formato by rememberSaveable { mutableStateOf(Prefs.formatoTesto(c).chiave) }
     val modelloPronto = remember { Modello.pronto(c) }
     val testoDalVivo = remember { DalVivo.inUso || InCorso.trascrizione(c).exists() }
     var conferma by remember { mutableStateOf(false) }
@@ -1235,12 +1314,21 @@ fun DialogoSalva(wav: File) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    // «Chiedi ogni volta»: in che formato scrivere il testo
+                    if (Prefs.chiediFormato(c) && (testoDalVivo || (modelloPronto && trascrivi))) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Formato del testo", style = MaterialTheme.typography.titleSmall)
+                        SceltaFormato(FormatoTesto.da(formato) ?: Formato.corrente) { formato = it.chiave }
+                    }
                 }
             }
         },
         confirmButton = {
             if (!av.inCorso) {
-                TextButton(onClick = { Salvataggio.salva(c, wav, nome, preset(presetId), cartella, trascrivi) }) { Text("Salva") }
+                TextButton(onClick = {
+                    val f = if (Prefs.chiediFormato(c) && (testoDalVivo || trascrivi)) FormatoTesto.da(formato) else null
+                    Salvataggio.salva(c, wav, nome, preset(presetId), cartella, trascrivi, f)
+                }) { Text("Salva") }
             }
         },
         dismissButton = {
@@ -1330,6 +1418,7 @@ fun Impostazioni(indietro: () -> Unit) {
             }
 
             SezioneTrascrizione()
+            SezioneFormatoTesto()
 
             Titolo("Batteria e schermo spento")
             if (batteriaOk) {

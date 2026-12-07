@@ -50,6 +50,21 @@ niente account. Internet serve solo una volta, per scaricare il modello di trasc
 - «Converti»: altro formato con peso stimato; «Tieni solo il convertito» (stesso id: testo e orari restano)
   o «Tieni tutti e due».
 
+## Formato del testo, elenchi raggruppati, unione dell'audio
+- **Formato del testo** (Impostazioni › Come scrivere il testo): *Tutto di seguito* (un solo blocco, senza orari),
+  *Paragrafi senza orari*, *Data e ora vera*, *Solo l'ora vera*, *Solo il minuto nella registrazione*, *Ora vera e minuto*
+  (come prima). Si applica a schermo, a Copia, Condividi e .txt. Con **«Chiedi ogni volta»** il formato si sceglie al
+  salvataggio, a «Trascrivi», a «Trascrivi le parti»; si può cambiare in qualunque momento dal testo stesso
+  («Formato del testo»), anche per i testi uniti. La scelta è per testo; senza scelta vale il predefinito.
+- **Elenchi** (Registrazioni e Testi): raggruppati per **giorno** (con mese e anno), **mese**, **anno** o per niente
+  (Impostazioni › Elenchi). Interruttore **«Separa normali e a parti»**: le registrazioni a parti (congressi, riunioni)
+  stanno in una sezione a parte, con le parti dello stesso nome insieme, in ordine, in una scheda che si apre.
+  Le parti si riconoscono dal nome «Nome – parte N»: se una parte viene rinominata esce dal gruppo.
+- **Unisci l'audio in un file solo**: alla fine di una registrazione a parti, oppure dalla scheda del gruppo. Funziona con
+  parti in qualunque formato (MP3, M4A, OGG, WAV, anche mescolati): ogni parte è decodificata, le parti sono unite in
+  ordine e il file unico si salva nel formato scelto. Le parti si tengono o si tolgono (i testi restano); una parte che
+  si sta ancora trascrivendo resta finché il testo non è pronto.
+
 ## Aggiornamenti dall'app
 - Il workflow pubblica ogni APK nelle Releases del repository (private), tag `build-<numero>`, restano le ultime 3.
 - «Cerca aggiornamenti» (Impostazioni) legge l'ultima Release con una chiave di SOLA LETTURA

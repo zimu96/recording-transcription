@@ -208,6 +208,62 @@ object Prefs {
     /** Trascrivere solo col telefono in carica (spento di partenza); «Trascrivi adesso» parte comunque */
     fun soloInCarica(c: Context): Boolean = sp(c).getBoolean("soloInCarica", false)
     fun setSoloInCarica(c: Context, v: Boolean) = sp(c).edit().putBoolean("soloInCarica", v).apply()
+
+    /** Come si scrive il testo trascritto (predefinito: ora vera e minuto, come prima) */
+    fun formatoTesto(c: Context): FormatoTesto = FormatoTesto.da(sp(c).getString("formatoTesto", null)) ?: FormatoTesto.ORA_MINUTO
+    fun setFormatoTesto(c: Context, f: FormatoTesto) {
+        sp(c).edit().putString("formatoTesto", f.chiave).apply()
+        Formato.corrente = f
+    }
+
+    /** Chiedere il formato del testo ogni volta che si trascrive */
+    fun chiediFormato(c: Context): Boolean = sp(c).getBoolean("chiediFormato", false)
+    fun setChiediFormato(c: Context, v: Boolean) = sp(c).edit().putBoolean("chiediFormato", v).apply()
+
+    /** Formato scelto per un testo preciso (registrazione o testo unito); null = quello predefinito */
+    private fun spFormati(c: Context) = c.getSharedPreferences("formati", Context.MODE_PRIVATE)
+    fun formatoDi(c: Context, id: String): FormatoTesto? = FormatoTesto.da(spFormati(c).getString(id, null))
+    fun setFormatoDi(c: Context, id: String, f: FormatoTesto?) =
+        spFormati(c).edit().apply { if (f == null) remove(id) else putString(id, f.chiave) }.apply()
+
+    /** Come si raggruppano le liste: per giorno, mese, anno o per niente */
+    fun raggruppa(c: Context): Raggruppa = Raggruppa.da(sp(c).getString("raggruppa", null)) ?: Raggruppa.GIORNO
+    fun setRaggruppa(c: Context, r: Raggruppa) = sp(c).edit().putString("raggruppa", r.chiave).apply()
+
+    /** Nelle liste: registrazioni normali e registrazioni a parti (congressi, riunioni) in sezioni separate */
+    fun separaParti(c: Context): Boolean = sp(c).getBoolean("separaParti", true)
+    fun setSeparaParti(c: Context, v: Boolean) = sp(c).edit().putBoolean("separaParti", v).apply()
+}
+
+/** Come si scrive il testo trascritto: con o senza suddivisioni, e con quali orari */
+enum class FormatoTesto(val chiave: String, val titolo: String, val descrizione: String) {
+    CONTINUO("continuo", "Tutto di seguito", "Un solo testo, senza suddivisioni né orari."),
+    PARAGRAFI("paragrafi", "Paragrafi, senza orari", "Diviso dove ci sono pause, senza data né ora."),
+    DATA_ORA("data_ora", "Data e ora vera", "Giorno e ora in cui è stato detto ogni paragrafo."),
+    ORA("ora", "Solo l'ora vera", "L'ora del giorno in cui è stato detto ogni paragrafo."),
+    MINUTO("minuto", "Solo il minuto nella registrazione", "Il punto dell'audio (minuti e secondi)."),
+    ORA_MINUTO("ora_minuto", "Ora vera e minuto", "Tutte e due, come finora.");
+
+    companion object {
+        fun da(k: String?): FormatoTesto? = entries.firstOrNull { it.chiave == k }
+    }
+}
+
+/** Raggruppamento delle liste per data */
+enum class Raggruppa(val chiave: String, val titolo: String) {
+    NESSUNO("nessuno", "Nessuno"),
+    GIORNO("giorno", "Per giorno (con mese e anno)"),
+    MESE("mese", "Per mese"),
+    ANNO("anno", "Per anno");
+
+    companion object {
+        fun da(k: String?): Raggruppa? = entries.firstOrNull { it.chiave == k }
+    }
+}
+
+/** Formato predefinito corrente, letto all'avvio e aggiornato dalle Impostazioni */
+object Formato {
+    @Volatile var corrente: FormatoTesto = FormatoTesto.ORA_MINUTO
 }
 
 const val MODO_NORMALE = "normale"

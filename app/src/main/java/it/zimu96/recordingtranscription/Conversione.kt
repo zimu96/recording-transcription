@@ -101,7 +101,7 @@ object Conversione {
     }
 
     /** Il file salvato torna WAV 48 kHz mono (il formato da cui convertono i codificatori dell'app) */
-    private fun decodificaInWav(c: Context, u: Uri, dest: File, progresso: (Float) -> Unit) {
+    internal fun decodificaInWav(c: Context, u: Uri, dest: File, progresso: (Float) -> Unit) {
         var srIn = 0
         var ric: Lineare? = null
         BufferedOutputStream(FileOutputStream(dest), 1 shl 16).use { out ->
