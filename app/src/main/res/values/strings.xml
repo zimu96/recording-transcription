@@ -6,4 +6,6 @@
     <string name="scorciatoia_parti">Registra a parti</string>
     <string name="scorciatoia_parti_lunga">Registra a parti (congressi, riunioni)</string>
     <string name="widget_descrizione">Registra, registra una riunione o leggi i testi</string>
+    <string name="scorciatoia_testi">Testi</string>
+    <string name="scorciatoia_testi_lunga">Apri i testi</string>
 </resources>

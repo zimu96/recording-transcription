@@ -23,4 +23,15 @@
             android:targetPackage="it.zimu96.recordingtranscription"
             android:targetClass="it.zimu96.recordingtranscription.AvviaActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="testi"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_testi"
+        android:shortcutShortLabel="@string/scorciatoia_testi"
+        android:shortcutLongLabel="@string/scorciatoia_testi_lunga">
+        <intent
+            android:action="it.zimu96.recordingtranscription.APRI_TESTI"
+            android:targetPackage="it.zimu96.recordingtranscription"
+            android:targetClass="it.zimu96.recordingtranscription.MainActivity" />
+    </shortcut>
 </shortcuts>

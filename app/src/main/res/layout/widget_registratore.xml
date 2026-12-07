@@ -6,7 +6,7 @@
     android:orientation="horizontal"
     android:background="@drawable/widget_sfondo"
     android:gravity="center"
-    android:padding="6dp">
+    android:padding="4dp">
 
     <LinearLayout
         android:id="@+id/widget_testi"
@@ -19,16 +19,22 @@
         android:clickable="true"
         android:focusable="true">
         <ImageView
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:adjustViewBounds="true"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_testi"
             android:contentDescription="Testi" />
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Testi"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp" />
+            android:maxLines="1"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8sp"
+            android:autoSizeMaxTextSize="13sp"
+            android:textColor="#FFFFFF" />
     </LinearLayout>
 
     <LinearLayout
@@ -42,17 +48,23 @@
         android:clickable="true"
         android:focusable="true">
         <ImageView
-            android:layout_width="30dp"
-            android:layout_height="30dp"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:adjustViewBounds="true"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_scorciatoia_registra"
             android:contentDescription="Registra" />
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Registra"
+            android:maxLines="1"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8sp"
+            android:autoSizeMaxTextSize="14sp"
             android:textColor="#FFFFFF"
-            android:textStyle="bold"
-            android:textSize="13sp" />
+            android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout
@@ -66,15 +78,21 @@
         android:clickable="true"
         android:focusable="true">
         <ImageView
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:adjustViewBounds="true"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_scorciatoia_parti"
             android:contentDescription="Riunione" />
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Riunione"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp" />
+            android:maxLines="1"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8sp"
+            android:autoSizeMaxTextSize="13sp"
+            android:textColor="#FFFFFF" />
     </LinearLayout>
 </LinearLayout>
