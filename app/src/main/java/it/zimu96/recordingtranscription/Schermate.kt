@@ -150,6 +150,13 @@ fun App() {
     var testoDi by rememberSaveable { mutableStateOf<String?>(null) }
     var unitoDi by rememberSaveable { mutableStateOf<String?>(null) }
     var scheda by rememberSaveable { mutableIntStateOf(0) }
+    // Dal widget: «Testi» apre direttamente la scheda dei testi
+    LaunchedEffect(MainActivity.apriTesti.value) {
+        if (MainActivity.apriTesti.value) {
+            scheda = 1
+            MainActivity.apriTesti.value = false
+        }
+    }
     val idTesto = testoDi
     val idUnito = unitoDi
     when {

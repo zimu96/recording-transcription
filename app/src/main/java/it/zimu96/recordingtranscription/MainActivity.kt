@@ -11,6 +11,10 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Tasto "Ferma e salva" della notifica: apre l'app e ferma la registrazione */
         const val AZIONE_FERMA = "it.zimu96.recordingtranscription.FERMA_DALLA_NOTIFICA"
+        /** Il widget chiede di aprire la scheda «Testi» */
+        const val AZIONE_TESTI = "it.zimu96.recordingtranscription.APRI_TESTI"
+        /** Richiesta arrivata dal widget, letta dalla schermata principale */
+        val apriTesti = androidx.compose.runtime.mutableStateOf(false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +47,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun gestisci(i: Intent?) {
+        if (i?.action == AZIONE_TESTI) {
+            apriTesti.value = true
+            setIntent(Intent(this, MainActivity::class.java))
+        }
         if (i?.action == AZIONE_FERMA) {
             RecorderService.comando(this, RecorderService.FERMA)
             // Così ruotando lo schermo non viene rimandato

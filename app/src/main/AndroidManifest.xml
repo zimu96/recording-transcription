@@ -74,6 +74,18 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Widget della schermata iniziale: Testi, Registra, Riunione -->
+        <receiver
+            android:name=".RegistratoreWidget"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+
         <!-- Risposta dell'installazione di un aggiornamento (conferma, errore) -->
         <receiver
             android:name=".InstallaReceiver"
