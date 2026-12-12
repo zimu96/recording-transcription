@@ -129,8 +129,20 @@ object Lavoratore {
 
     private fun trascrivi(c: Context, t: Trascrittore, r: Registrazione) {
         val t0 = SystemClock.elapsedRealtime()
-        val segmenti = ArrayList<Segmento>()
-        val emetti: (Segmento) -> Unit = { segmenti += it }
+        // Se Android aveva chiuso l'app a metà, si riparte dal punto salvato invece che da zero
+        val parz = Trascrizioni.leggiParziale(c, r.id, r.durataMs)
+        val daMs = parz?.second ?: 0L
+        val segmenti = ArrayList<Segmento>(parz?.first ?: emptyList())
+        if (parz != null) Diario.scrivi(c, "ripresa di «${r.nome}» dal minuto ${daMs / 60000} (${segmenti.size} pezzi già fatti)")
+        var ultimoSalvataggio = SystemClock.elapsedRealtime()
+        val emetti: (Segmento) -> Unit = { s ->
+            segmenti += Segmento(s.inizioMs + daMs, s.fineMs + daMs, s.testo)
+            val ora = SystemClock.elapsedRealtime()
+            if (ora - ultimoSalvataggio > 30_000) {
+                ultimoSalvataggio = ora
+                Trascrizioni.salvaParziale(c, r.id, r.durataMs, segmenti, segmenti.last().fineMs)
+            }
+        }
         var ultimo = -1
         val progresso: (Float) -> Unit = { p ->
             val pc = (p * 100).toInt()
@@ -146,11 +158,11 @@ object Lavoratore {
         val wav = Trascrizioni.audio(c, r.id)
         val daWav = wav.exists()
         if (daWav) {
-            leggiWav(wav, t, emetti, progresso)
+            leggiWav(wav, t, emetti, progresso, daMs)
         } else {
             var ric: A16k? = null
             var srRic = 0
-            Decodifica.leggi(c, Uri.parse(r.uri)) { x, sr, p ->
+            Decodifica.leggi(c, Uri.parse(r.uri), daMs) { x, sr, p ->
                 if (ric == null || sr != srRic) {
                     ric = A16k(sr)
                     srRic = sr
@@ -171,13 +183,15 @@ object Lavoratore {
     }
 
     /** Il WAV della registrazione (48 kHz mono 16 bit) */
-    private fun leggiWav(f: File, t: Trascrittore, emetti: (Segmento) -> Unit, progresso: (Float) -> Unit) {
+    private fun leggiWav(f: File, t: Trascrittore, emetti: (Segmento) -> Unit, progresso: (Float) -> Unit, daMs: Long = 0L) {
         val ric = A16k(Wav.SAMPLE_RATE)
         val tot = (f.length() - Wav.HEADER).coerceAtLeast(1)
         val raw = ByteArray(Wav.SAMPLE_RATE * 2) // 1 secondo
-        var letti = 0L
+        val salto = (daMs * Wav.SAMPLE_RATE / 1000) * 2
+        var letti = salto
         BufferedInputStream(FileInputStream(f), 1 shl 16).use { inp ->
-            inp.skip(Wav.HEADER.toLong())
+            var daSaltare = Wav.HEADER.toLong() + salto
+            while (daSaltare > 0) { val k = inp.skip(daSaltare); if (k <= 0) break; daSaltare -= k }
             while (true) {
                 var n = 0
                 while (n < raw.size) {

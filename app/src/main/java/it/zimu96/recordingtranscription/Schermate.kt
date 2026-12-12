@@ -537,17 +537,24 @@ fun DialogoUnisci(ids: List<String>, modelloPronto: Boolean, chiudi: () -> Unit,
 }
 
 @Composable
-fun AvvisoBatteria(c: Context) {
+fun AvvisoBatteria(c: Context, trascrizione: Boolean = false) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp)) {
-            Text("Registrare a schermo spento", style = MaterialTheme.typography.titleSmall)
+            Text(if (trascrizione) "Trascrizione a schermo spento" else "Registrare a schermo spento", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Android può chiudere l'app per risparmiare batteria e fermare la registrazione. " +
-                    "Togli il limite: l'app consuma solo mentre registra o salva.",
+                if (trascrizione)
+                    "Android può chiudere l'app per risparmiare batteria e fermare la trascrizione. Togli il limite; " +
+                        "su Realme apri anche «Impostazioni dell'app» › Consumo batteria e consenti l'attività in background."
+                else
+                    "Android può chiudere l'app per risparmiare batteria e fermare la registrazione. " +
+                        "Togli il limite: l'app consuma solo mentre registra o salva.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            TextButton(onClick = { chiediBatteriaLibera(c) }) { Text("Togli il limite") }
+            Row {
+                TextButton(onClick = { chiediBatteriaLibera(c) }) { Text("Togli il limite") }
+                if (trascrizione) TextButton(onClick = { apriImpostazioniApp(c) }) { Text("Impostazioni dell'app") }
+            }
         }
     }
 }

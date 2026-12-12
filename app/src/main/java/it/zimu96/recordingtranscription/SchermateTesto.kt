@@ -524,6 +524,7 @@ fun ListaTesti(pad: PaddingValues, apriTesto: (String) -> Unit, apriUnito: (Stri
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (coda.isNotEmpty() && !batteriaLibera(c)) item { AvvisoBatteria(c, trascrizione = true) }
         if (singoli.isEmpty() && unioni.isEmpty()) {
             item {
                 Text(

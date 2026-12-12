@@ -439,7 +439,7 @@ class Trascrittore(c: Context, private val maxSecondi: Int = 25, thread: Int = 2
 
 /** Legge un file audio qualsiasi (MP3, M4A, OGG, WAV) e lo passa a pezzi in mono float. */
 object Decodifica {
-    fun leggi(c: Context, u: Uri, blocco: (FloatArray, Int, Float) -> Unit) {
+    fun leggi(c: Context, u: Uri, daMs: Long = 0L, blocco: (FloatArray, Int, Float) -> Unit) {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(c, u, null)
@@ -447,6 +447,7 @@ object Decodifica {
                 ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             } ?: error("nel file non c'è audio")
             ex.selectTrack(tr)
+            if (daMs > 0) ex.seekTo(daMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val fmt = ex.getTrackFormat(tr)
             val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
             val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
@@ -552,6 +553,30 @@ object Trascrizioni {
     /** Copia WAV della registrazione, tenuta solo finché non è trascritta (qualità piena, niente decodifica) */
     fun audio(c: Context, id: String) = File(dir(c), "$id.wav")
 
+    /** Lavoro a metà (testo già fatto + punto dell'audio da cui riprendere), per quando Android chiude l'app */
+    fun parziale(c: Context, id: String) = File(dir(c), "$id.parziale.json")
+
+    fun salvaParziale(c: Context, id: String, durataMs: Long, segmenti: List<Segmento>, ripartiMs: Long) {
+        runCatching {
+            val o = JSONObject().put("durataMs", durataMs).put("ripartiMs", ripartiMs).put("segmenti", segmentiJson(segmenti))
+            val f = parziale(c, id)
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(o.toString())
+            tmp.renameTo(f)
+        }
+    }
+
+    /** Il lavoro a metà, se è della stessa registrazione (stessa durata): (testo fatto, millisecondi da cui riprendere) */
+    fun leggiParziale(c: Context, id: String, durataMs: Long): Pair<List<Segmento>, Long>? {
+        val f = parziale(c, id)
+        if (!f.exists()) return null
+        return runCatching {
+            val o = JSONObject(f.readText())
+            if (o.optLong("durataMs") != durataMs) return null
+            Pair(segmentiDaJson(o.optJSONArray("segmenti")), o.optLong("ripartiMs"))
+        }.getOrNull()
+    }
+
     private fun sp(c: Context) = c.getSharedPreferences("trascrizioni", Context.MODE_PRIVATE)
 
     fun info(id: String): InfoTesto? = testi.value[id]
@@ -608,6 +633,7 @@ object Trascrizioni {
     }
 
     fun segnaErrore(c: Context, id: String, motivo: String) {
+        parziale(c, id).delete()
         synchronized(this) {
             impostaCoda(c, coda.value - id)
             subito.value = subito.value - id
@@ -617,6 +643,7 @@ object Trascrizioni {
     }
 
     fun togliDallaCoda(c: Context, id: String) = synchronized(this) {
+        parziale(c, id).delete()
         impostaCoda(c, coda.value - id)
         subito.value = subito.value - id
     }

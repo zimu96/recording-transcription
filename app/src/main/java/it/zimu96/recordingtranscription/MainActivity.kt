@@ -1,10 +1,14 @@
 package it.zimu96.recordingtranscription
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
 
@@ -17,8 +21,24 @@ class MainActivity : ComponentActivity() {
         val apriTesti = androidx.compose.runtime.mutableStateOf(false)
     }
 
+    /**
+     * Con la trascrizione in corso e lo schermo che si spegne, la finestra dell'app si toglie dalle recenti:
+     * su questo telefono, se la finestra resta nelle recenti, dopo circa 5 minuti il sistema chiude l'app anche
+     * con la notifica (visto con «dumpsys activity exit-info»); senza finestra il servizio va avanti fino in fondo.
+     * La trascrizione continua con la sua notifica e l'app si riapre dall'icona.
+     */
+    private val schermoSpento = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (Lavoratore.attivo && !RecorderService.attivo) {
+                Diario.scrivi(c, "schermo spento con trascrizione in corso: tolgo la finestra dalle recenti")
+                finishAndRemoveTask()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ContextCompat.registerReceiver(this, schermoSpento, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         enableEdgeToEdge()
         FormatoPredefinito.corrente = Prefs.formatoTesto(this)
         Libreria.carica(this)
@@ -28,6 +48,11 @@ class MainActivity : ComponentActivity() {
         Carica.ascolta(this)
         gestisci(intent)
         setContent { Tema { App() } }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(schermoSpento) }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
