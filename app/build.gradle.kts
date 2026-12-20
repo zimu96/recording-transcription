@@ -24,7 +24,7 @@ android {
         versionCode = buildNumber
         versionName = "0.2.$buildNumber"
         buildConfigField("String", "TOKEN_AGGIORNAMENTI", "\"$tokenAggiornamenti\"")
-        buildConfigField("String", "REPO_AGGIORNAMENTI", "\"zimu96/recording-transcription-releases\"")
+        buildConfigField("String", "REPO_AGGIORNAMENTI", "\"zimu96/recording-transcription\"")
 
         // Solo i telefoni a 64 bit (come il Realme): APK più piccolo
         ndk {
