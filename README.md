@@ -1,5 +1,21 @@
 # Recording Transcription
 
+**English.** A voice recorder for Android (10 and newer) that also turns recordings into text, entirely on the phone.
+No account, no cloud: the audio never leaves the device. Internet is needed only once, to download the speech model
+(about 670 MB, NVIDIA Parakeet TDT 0.6B v3 int8, via sherpa-onnx).
+
+- Records with the screen off, in the background, or from the notification; "In parts" mode for meetings.
+- Offline transcription with punctuation (25 languages), optional live transcription, timestamps you can tap to play.
+- Formats: MP3, M4A/AAC, OGG/Opus, WAV. Copy, share or save as .txt.
+- Install: download `recording-transcription.apk` from the [latest release](https://github.com/zimu96/recording-transcription/releases/latest).
+  Updates come from the same releases, from inside the app.
+- License: MIT (see `LICENSE`).
+
+**Italiano.** Registratore vocale per Android (dal 10 in su) che trasforma anche le registrazioni in testo, tutto sul telefono.
+Nessun account, nessun cloud: l'audio non esce mai dal dispositivo. Internet serve solo una volta, per scaricare il modello.
+
+---
+
 Registratore vocale per Android (dal 10 in su) con trascrizione, tutto sul telefono: l'audio non esce mai,
 niente account. Internet serve solo una volta, per scaricare il modello di trascrizione.
 
@@ -79,3 +95,6 @@ Su GitHub Actions a ogni push (`.github/workflows/build.yml`): APK firmato con c
 (secret `RT_KEYSTORE_B64` e `RT_KEYSTORE_PASSWORD`), così si installa sopra la versione vecchia.
 
 Codice MP3: LAME 3.100 (LGPL), in `app/src/main/cpp/lame`.
+
+## Licenza
+MIT, vedi il file `LICENSE`.
