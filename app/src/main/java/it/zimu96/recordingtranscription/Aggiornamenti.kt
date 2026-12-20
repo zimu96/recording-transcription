@@ -49,7 +49,7 @@ object Aggiornamenti {
 
     val stato = MutableStateFlow<Stato>(Stato.Fermo)
 
-    val configurato: Boolean get() = BuildConfig.TOKEN_AGGIORNAMENTI.isNotEmpty()
+    val configurato: Boolean get() = BuildConfig.REPO_AGGIORNAMENTI.isNotEmpty()
 
     private val API = "https://api.github.com/repos/" + BuildConfig.REPO_AGGIORNAMENTI
     private const val NOME_APK = "recording-transcription.apk"
@@ -60,7 +60,7 @@ object Aggiornamenti {
             readTimeout = 30_000
             setRequestProperty("Accept", accept)
             setRequestProperty("User-Agent", "RecordingTranscription")
-            if (conChiave) {
+            if (conChiave && BuildConfig.TOKEN_AGGIORNAMENTI.isNotEmpty()) {
                 setRequestProperty("Authorization", "Bearer ${BuildConfig.TOKEN_AGGIORNAMENTI}")
                 setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             }

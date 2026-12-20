@@ -54,7 +54,6 @@ jobs:
       - name: Build APK
         env:
           RT_KEYSTORE_PASSWORD: ${{ secrets.RT_KEYSTORE_PASSWORD }}
-          RT_UPDATE_TOKEN: ${{ secrets.RT_UPDATE_TOKEN }}
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename APK
