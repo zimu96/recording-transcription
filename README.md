@@ -66,14 +66,13 @@ niente account. Internet serve solo una volta, per scaricare il modello di trasc
   si sta ancora trascrivendo resta finché il testo non è pronto.
 
 ## Aggiornamenti dall'app
-- Il workflow pubblica ogni APK nelle Releases del repository (private), tag `build-<numero>`, restano le ultime 3.
-- «Cerca aggiornamenti» (Impostazioni) legge l'ultima Release con una chiave di SOLA LETTURA
-  (fine-grained token, solo questo repository, «Contents: read»), messa nell'APK al momento della compilazione
-  dal secret `RT_UPDATE_TOKEN`: non sta mai nel codice. Installa sopra la versione vecchia con PackageInstaller
-  (Android chiede conferma): dati e impostazioni restano. Il repository resta privato.
+- Ogni versione è una **Release** di questo repository (tag `build-<numero>`, con l'APK allegato).
+- «Cerca aggiornamenti» (Impostazioni) legge l'ultima Release pubblica, senza token. Installa sopra la versione vecchia con
+  PackageInstaller (Android chiede conferma): dati e impostazioni restano.
 
-## Prossime fasi
-- Traduzione.
+## Installazione
+Scarica `recording-transcription.apk` dall'ultima [Release](https://github.com/zimu96/recording-transcription/releases/latest)
+e installalo (Android chiede di consentire l'installazione da questa fonte). Richiede Android 10 o successivo.
 
 ## Come si compila
 Su GitHub Actions a ogni push (`.github/workflows/build.yml`): APK firmato con chiave fissa
